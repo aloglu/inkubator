@@ -6,6 +6,7 @@
    */
   import type { Snippet } from 'svelte';
   import type { IconName } from '../icons';
+  import { askOnEscape, lockScroll } from '../modal';
   import Button from './Button.svelte';
   import Icon from './Icon.svelte';
 
@@ -48,6 +49,10 @@
     }
     if (!open && dialog.open) dialog.close();
   });
+
+  $effect(() => {
+    if (open) return lockScroll();
+  });
 </script>
 
 <dialog
@@ -56,7 +61,19 @@
   class="sheet"
   class:wide
   aria-label={name ? `${title} ${name}` : title}
-  onclose={onclose}
+  onkeydown={(event) => askOnEscape(event, onclose)}
+  oncancel={(event) => {
+    // The back gesture on Android, or Esc without focus in here. (A file picker's cancel bubbles up too.)
+    if (event.target !== dialog) return;
+    event.preventDefault();
+    onclose();
+  }}
+  onclose={() => {
+    // Closed by the browser whatever we said: show it again, then ask.
+    if (!open) return;
+    dialog?.showModal();
+    onclose();
+  }}
   onclick={(event) => {
     if (event.target === dialog) onclose();
   }}
@@ -184,6 +201,8 @@
   }
   .body {
     overflow-y: auto;
+    /* On phones, pulling past the top must not reload the page and lose an edit. */
+    overscroll-behavior: contain;
     min-height: 0;
   }
   footer {

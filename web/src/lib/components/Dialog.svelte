@@ -1,6 +1,7 @@
 <script lang="ts">
   /** A small centered dialog for quick actions such as Ink a pen. */
   import type { Snippet } from 'svelte';
+  import { askOnEscape, lockScroll } from '../modal';
   import Button from './Button.svelte';
 
   let {
@@ -27,6 +28,10 @@
     if (open && !dialog.open) dialog.showModal();
     if (!open && dialog.open) dialog.close();
   });
+
+  $effect(() => {
+    if (open) return lockScroll();
+  });
 </script>
 
 <dialog
@@ -34,7 +39,19 @@
   class="dialog"
   class:fullscreen={fullscreenOnPhone}
   aria-label={title}
-  onclose={onclose}
+  onkeydown={(event) => askOnEscape(event, onclose)}
+  oncancel={(event) => {
+    // The back gesture on Android, or Esc without focus in here. (A file picker's cancel bubbles up too.)
+    if (event.target !== dialog) return;
+    event.preventDefault();
+    onclose();
+  }}
+  onclose={() => {
+    // Closed by the browser whatever we said: show it again, then ask.
+    if (!open) return;
+    dialog?.showModal();
+    onclose();
+  }}
   onclick={(event) => {
     if (event.target === dialog) onclose();
   }}

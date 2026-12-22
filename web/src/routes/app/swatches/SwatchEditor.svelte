@@ -60,6 +60,8 @@
   const original = untrack(() => (swatch ? structuredClone($state.snapshot(swatch)) : blank()));
   let draft: Swatch = $state(structuredClone(original));
   let error = $state('');
+  /** Photos on their way to the server; saving waits for them. */
+  let uploading = $state(0);
   let picking = $state(untrack(() => !original.ink_id));
   /** The photo shown in the crop tool, if any. */
   let adjusting: string | undefined = $state();
@@ -96,7 +98,7 @@
 
   async function cancel() {
     if (
-      dirty &&
+      (dirty || uploading > 0) &&
       !(await ui.confirm({
         title: 'Discard changes?',
         message: isNew ? 'This swatch has not been saved.' : 'Your changes to this swatch have not been saved.',
@@ -161,6 +163,7 @@
         <p class="kicker">Photos</p>
         <PhotoList
           bind:images={draft.images}
+          bind:uploading
           {adjusting}
           onadjust={(id) => (adjusting = id)}
           section="swatches"
@@ -239,7 +242,7 @@
     </span>
     <div class="buttons">
       <Button variant="ghost" onclick={cancel}>Cancel</Button>
-      <Button type="submit" form="swatch-form" icon="check" disabled={collection.saving}>
+      <Button type="submit" form="swatch-form" icon="check" disabled={collection.saving || uploading > 0}>
         {isNew ? 'Add swatch' : 'Save swatch'}
       </Button>
     </div>

@@ -50,15 +50,15 @@
   // ---------- backups ----------
 
   let backups = $state<BackupFile[] | null>(null);
+  /** Why the last automatic backup failed, and photos no backup can hold. */
+  let backupProblem = $state<string | null>(null);
+  let missingPhotos = $state<string[]>([]);
   let version = $state('');
   let restoreInput: HTMLInputElement | undefined = $state();
   let restoring = $state(false);
 
   $effect(() => {
-    listBackups().then(
-      (result) => (backups = result.scheduled),
-      () => (backups = []),
-    );
+    loadBackups().catch(() => (backups = []));
     getAppInfo().then(
       (info) => (version = info.version),
       () => {},
@@ -82,9 +82,17 @@
   }
 
   const lastBackup = $derived(backups?.reduce<BackupFile | null>((a, b) => (!a || b.created_at > a.created_at ? b : a), null));
+  const backupsFine = $derived(lastBackup && !backupProblem && !missingPhotos.length);
   const size = (bytes: number) =>
     bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
   const frequencyLabel = $derived({ off: 'Off', daily: 'Daily', weekly: 'Weekly', monthly: 'Monthly' }[s.backups.frequency]);
+
+  async function loadBackups() {
+    const result = await listBackups();
+    backups = result.scheduled;
+    backupProblem = result.problem;
+    missingPhotos = result.missing_photos;
+  }
 
   async function restore(file: File | undefined) {
     if (restoreInput) restoreInput.value = '';
@@ -100,7 +108,7 @@
     try {
       collection.apply(await restoreBackup(file, collection.revision));
       ui.notify('Backup restored. A safety backup of the previous collection was kept.');
-      backups = (await listBackups()).scheduled;
+      await loadBackups();
     } catch (error) {
       ui.fail(error);
       if (error instanceof Error && 'isConflict' in error && error.isConflict) await collection.load();
@@ -299,7 +307,7 @@
       <section id="backups">
         <h3>Backups</h3>
         <div class="status">
-          <span class="ok" class:none={!lastBackup}><Icon name={lastBackup ? 'check' : 'warning'} size={16} /></span>
+          <span class="ok" class:none={!backupsFine}><Icon name={backupsFine ? 'check' : 'warning'} size={16} /></span>
           <div class="grow">
             <p class="label">
               {#if backups === null}Checking backups…
@@ -332,6 +340,19 @@
             />
           </div>
         </div>
+        {#if backupProblem}
+          <p class="problem" role="alert">
+            The last automatic backup failed: {backupProblem}. Inkubator tries again every hour.
+          </p>
+        {/if}
+        {#if missingPhotos.length}
+          <p class="problem">
+            {plural(missingPhotos.length, 'photo')}
+            {missingPhotos.length === 1 ? 'is' : 'are'} missing from the data folder, so no backup has
+            {missingPhotos.length === 1 ? 'it' : 'them'}: {missingPhotos.join(', ')}. Remove or replace
+            {missingPhotos.length === 1 ? 'it' : 'them'} where {missingPhotos.length === 1 ? 'it is' : 'they are'} used.
+          </p>
+        {/if}
         {#snippet frequency()}
           <Segmented
             label="Automatic backups"
@@ -370,14 +391,6 @@
           />
         {/snippet}
         {@render row('Keep replaced photos', 'When you replace or remove a photo, the old file is moved to the replaced-photos folder instead of being deleted.', replaced)}
-        {#snippet validateImport()}
-          <Switch
-            label="Check backups before restoring"
-            checked={s.backups.validate_on_import}
-            onchange={(on) => update((next) => (next.backups.validate_on_import = on))}
-          />
-        {/snippet}
-        {@render row('Check backups before restoring', 'Makes sure a backup file is complete and readable before it replaces your collection.', validateImport)}
       </section>
 
       <section id="visitors">
@@ -716,6 +729,13 @@
     border: 1px solid var(--line);
     border-radius: var(--radius);
     background: var(--raised);
+  }
+  .problem {
+    max-width: 70ch;
+    margin-top: 10px;
+    color: var(--danger);
+    font-size: 12.5px;
+    overflow-wrap: anywhere;
   }
   .ok {
     display: grid;

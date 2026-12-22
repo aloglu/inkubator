@@ -5,7 +5,6 @@
  */
 import { createPasskey, deviceName, usePasskey, type CreationOptions, type RequestOptions } from './passkeys';
 import type { BackupFile } from './types/BackupFile';
-import type { BackupSettings } from './types/BackupSettings';
 import type { Collection } from './types/Collection';
 import type { Command } from './types/Command';
 import type { PublicCollection } from './types/PublicCollection';
@@ -192,7 +191,15 @@ export function photoUrl(path: string, thumb = false): string {
 
 // ---------- backups ----------
 
-export async function listBackups(): Promise<{ scheduled: BackupFile[]; settings: BackupSettings }> {
+export type Backups = {
+  scheduled: BackupFile[];
+  /** Why the last scheduled backup failed, until one succeeds. */
+  problem: string | null;
+  /** Photos the collection names whose files are gone. */
+  missing_photos: string[];
+};
+
+export async function listBackups(): Promise<Backups> {
   return request('/api/backups');
 }
 

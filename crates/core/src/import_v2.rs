@@ -896,7 +896,6 @@ fn settings(prefs: &Map<String, Value>, _data: &Map<String, Value>) -> Settings 
     let filters = obj("activity_log_filters");
     let defaults = obj("defaults");
     let backup = obj("backup");
-    let import_export = obj("import_export");
     let showcase = obj("showcase");
     let sort = showcase
         .get("default_sort")
@@ -960,7 +959,6 @@ fn settings(prefs: &Map<String, Value>, _data: &Map<String, Value>) -> Settings 
                 .map(|n| n.round().clamp(1.0, f64::from(BackupSettings::MAX_KEEP)) as u32)
                 .unwrap_or(base.backups.keep),
             keep_replaced_photos: flag(&backup, "keep_replaced_images", false),
-            validate_on_import: flag(&import_export, "auto_validate_import", true),
         },
         showcase: ShowcaseSettings {
             // 2.x had no switch; 3.0 starts private and the owner opens it.

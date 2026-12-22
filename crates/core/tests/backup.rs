@@ -227,3 +227,107 @@ fn an_empty_store_makes_no_scheduled_backup() {
         .unwrap()
         .any(|_| true));
 }
+
+#[test]
+fn a_missing_photo_does_not_stop_backups_or_restoring() {
+    let (dir, store, _) = filled_store();
+    let gone = "pens/pilot-custom-74.webp".to_string();
+    assert!(store.missing_photos().unwrap().is_empty());
+    std::fs::remove_file(store.images_dir().join(&gone)).unwrap();
+    assert_eq!(store.missing_photos().unwrap(), [gone.as_str()]);
+
+    let backup = dir.path().join("b.zip");
+    let manifest = store.write_backup(&backup, "manual", VERSION, NOW).unwrap();
+    assert_eq!(manifest.photos, 0);
+    assert_eq!(manifest.missing_photos, [gone]);
+    assert!(store.auto_backup_if_due(VERSION, NOW).unwrap().is_some());
+
+    let before = store.load().unwrap();
+    let restored = store
+        .restore_backup(&backup, &before.revision, VERSION, NOW + DAY)
+        .unwrap();
+    assert_eq!(restored.collection, before.collection);
+}
+
+/// The names in a folder.
+fn names(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = dir
+        .read_dir()
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().to_string())
+        .collect();
+    names.sort();
+    names
+}
+
+/// What `restore_backup` calls the old photos while it swaps them.
+fn old_images(revision: &str) -> String {
+    format!(".images-before-{revision}")
+}
+
+#[test]
+fn a_restore_cut_short_is_undone_or_completed_at_the_next_start() {
+    const PHOTO: &str = "pens/pilot-custom-74.webp";
+    // How far the restore got: were the new photos in place, and was the
+    // collection written? Then: which photos must be there afterwards.
+    for (new_photos, written) in [(false, false), (true, false), (true, true)] {
+        let label = format!("new photos: {new_photos}, written: {written}");
+        let (dir, store, revision) = filled_store();
+        let root = dir.path().to_path_buf();
+        drop(store);
+        let named = if written {
+            revision.as_str()
+        } else {
+            "r3-other"
+        };
+        std::fs::rename(root.join("images"), root.join(old_images(named))).unwrap();
+        if new_photos {
+            std::fs::create_dir_all(root.join("images/pens")).unwrap();
+            std::fs::write(root.join("images/pens/new.webp"), b"new").unwrap();
+        }
+
+        let store = Store::open(&root).unwrap();
+        assert_eq!(store.photo_file(PHOTO).is_ok(), !written, "{label}");
+        assert_eq!(
+            store.photo_file("pens/new.webp").is_ok(),
+            written,
+            "{label}"
+        );
+        assert!(
+            !names(&root).iter().any(|n| n.starts_with(".images")),
+            "{label}"
+        );
+        assert_eq!(store.load().unwrap().revision, revision, "{label}");
+    }
+}
+
+#[test]
+fn opening_clears_what_a_crash_left_behind() {
+    let (dir, store, _) = filled_store();
+    let before = (names(dir.path()), names(&store.backups_dir()));
+    let photos = store.images_dir().join("pens");
+    let kept = names(&photos);
+    std::fs::create_dir_all(dir.path().join(".restore-1/images")).unwrap();
+    std::fs::write(dir.path().join(".inkubator.json.tmp-1"), b"x").unwrap();
+    std::fs::write(store.backups_dir().join(".upload-1.zip"), b"x").unwrap();
+    std::fs::write(store.backups_dir().join(".export-1.zip"), b"x").unwrap();
+    std::fs::write(photos.join(".a.webp.tmp-1"), b"x").unwrap();
+    drop(store);
+
+    let store = Store::open(dir.path()).unwrap();
+    assert_eq!((names(dir.path()), names(&store.backups_dir())), before);
+    assert_eq!(names(&photos), kept);
+}
+
+#[test]
+fn a_restore_leaves_nothing_behind() {
+    let (dir, store, revision) = filled_store();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let backup = elsewhere.path().join("b.zip");
+    store.write_backup(&backup, "manual", VERSION, NOW).unwrap();
+    let before = names(dir.path());
+    store
+        .restore_backup(&backup, &revision, VERSION, NOW)
+        .unwrap();
+    assert_eq!(names(dir.path()), before);
+}

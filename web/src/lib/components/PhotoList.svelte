@@ -13,6 +13,7 @@
 
   let {
     images = $bindable([]),
+    uploading = $bindable(0),
     section,
     name,
     ratio,
@@ -22,6 +23,8 @@
     lookup,
   }: {
     images?: Image[];
+    /** How many photos are being stored; an item saved now would miss them. */
+    uploading?: number;
     section: PhotoSection;
     /** Used to name the stored file, e.g. the ink's name. */
     name: string;
@@ -35,7 +38,6 @@
     lookup?: { label: string; find: () => Promise<string> };
   } = $props();
 
-  let uploading = $state(0);
   /** A HEIC photo is being turned into JPEG before upload. */
   let converting = $state(false);
   let error = $state('');

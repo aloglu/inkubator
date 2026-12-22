@@ -43,7 +43,7 @@ export function visitorCollection(p: PublicCollection): Collection {
         nib_material: '',
         ink_kind: 'bottle',
       },
-      backups: { frequency: 'off', keep: 1, keep_replaced_photos: false, validate_on_import: true },
+      backups: { frequency: 'off', keep: 1, keep_replaced_photos: false },
       showcase: {
         enabled: true,
         title: p.title,

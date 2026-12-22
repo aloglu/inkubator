@@ -84,6 +84,8 @@
   let price = $state(text(original.price));
   let dryTime = $state(text(original.dry_time_seconds));
   let error = $state('');
+  /** Photos on their way to the server; saving waits for them. */
+  let uploading = $state(0);
 
   const isNew = $derived(!ink);
   const currency = $derived(data.settings.defaults.currency);
@@ -136,7 +138,7 @@
 
   async function cancel() {
     if (
-      dirty &&
+      (dirty || uploading > 0) &&
       !(await ui.confirm({
         title: 'Discard changes?',
         message: isNew ? 'This ink has not been saved.' : `Your changes to ${original.name} have not been saved.`,
@@ -176,7 +178,7 @@
       <Swab base={draft.base_color} sheen={swabSheen(draft)} size="lg" />
       <div class="photos">
         <p class="kicker">Photos</p>
-        <PhotoList bind:images={draft.images} section="inks" name={draft.name} ratio={1} label="Add a bottle photo" />
+        <PhotoList bind:images={draft.images} bind:uploading section="inks" name={draft.name} ratio={1} label="Add a bottle photo" />
       </div>
     </aside>
 
@@ -273,7 +275,7 @@
     </span>
     <div class="buttons">
       <Button variant="ghost" onclick={cancel}>Cancel</Button>
-      <Button type="submit" form="ink-form" icon="check" disabled={collection.saving}>{isNew ? 'Add ink' : 'Save ink'}</Button>
+      <Button type="submit" form="ink-form" icon="check" disabled={collection.saving || uploading > 0}>{isNew ? 'Add ink' : 'Save ink'}</Button>
     </div>
   {/snippet}
 </Sheet>

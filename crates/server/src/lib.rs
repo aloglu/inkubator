@@ -9,7 +9,7 @@ mod private_file;
 mod web;
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::body::Body;
@@ -18,16 +18,19 @@ use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, delete, get, post};
 use axum::{middleware, Json, Router};
+use futures_util::StreamExt;
 use http_body_util::BodyExt;
 use inkubator_core::backup::BackupError;
 use inkubator_core::images::ImageSection;
 use inkubator_core::photos::{PhotoError, MAX_UPLOAD_BYTES};
-use inkubator_core::public::project;
+use inkubator_core::public::{project, shows_photo};
 use inkubator_core::remote::{self, RemoteError};
+use inkubator_core::storage::{EXPORT_PREFIX, UPLOAD_PREFIX};
 use inkubator_core::updates::{self, Release, UpdateStatus};
 use inkubator_core::{now, Command, CommandError, Loaded, Store, StoreError, Timestamp};
 use serde::Deserialize;
 use serde_json::{json, Value};
+use tokio_util::io::ReaderStream;
 use tower_http::services::{ServeDir, ServeFile};
 use tower_http::set_header::SetResponseHeaderLayer;
 
@@ -42,6 +45,13 @@ const UPDATE_CHECK_INTERVAL: Duration = Duration::from_secs(12 * 60 * 60);
 /// How long to wait after a failed update check before trying again.
 const UPDATE_RETRY_INTERVAL: Duration = Duration::from_secs(60 * 60);
 
+/// The page may only load what this server sends. Two exceptions: styles set on
+/// single elements (colors, crops), and WebAssembly for reading HEIC photos.
+const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; \
+    script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; \
+    img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; \
+    form-action 'self'; frame-ancestors 'none'";
+
 #[derive(Clone)]
 pub struct AppState {
     pub store: Store,
@@ -49,6 +59,8 @@ pub struct AppState {
     pub sessions: Arc<auth::Sessions>,
     pub passkeys: Arc<passkeys::Passkeys>,
     updates: Arc<UpdateCheck>,
+    /// Why the last scheduled backup failed, until one succeeds.
+    backup_problem: Arc<Mutex<Option<String>>>,
 }
 
 impl AppState {
@@ -61,6 +73,7 @@ impl AppState {
             config: Arc::new(config),
             sessions: Arc::default(),
             updates: Arc::default(),
+            backup_problem: Arc::default(),
         })
     }
 }
@@ -173,6 +186,11 @@ impl From<StoreError> for ApiError {
                 )
                 .with(json!({ "problems": problems }))
             }
+            StoreError::NoSuchPhoto(_) => Self::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "no_such_photo",
+                error.to_string(),
+            ),
             other => Self::internal(other),
         }
     }
@@ -321,25 +339,33 @@ pub fn router(state: AppState) -> Router {
         ))
         .layer(SetResponseHeaderLayer::if_not_present(
             header::CONTENT_SECURITY_POLICY,
-            HeaderValue::from_static("frame-ancestors 'none'"),
+            HeaderValue::from_static(CONTENT_SECURITY_POLICY),
         ))
         .with_state(state)
 }
 
 /// Makes a scheduled backup whenever one is due, checking every hour.
-pub async fn run_backup_schedule(store: Store) {
+pub async fn run_backup_schedule(state: AppState) {
     let mut ticker = tokio::time::interval(BACKUP_CHECK_INTERVAL);
     loop {
         ticker.tick().await;
-        let store = store.clone();
+        let store = state.store.clone();
         let result =
             tokio::task::spawn_blocking(move || store.auto_backup_if_due(VERSION, now())).await;
-        match result {
-            Ok(Ok(Some(backup))) => println!("Scheduled backup written: {}", backup.file_name),
-            Ok(Ok(None)) => {}
-            Ok(Err(error)) => eprintln!("Scheduled backup failed: {error}"),
-            Err(error) => eprintln!("Scheduled backup task failed: {error}"),
+        let problem = match result {
+            Ok(Ok(backup)) => {
+                if let Some(backup) = backup {
+                    println!("Scheduled backup written: {}", backup.file_name);
+                }
+                None
+            }
+            Ok(Err(error)) => Some(error.to_string()),
+            Err(error) => Some(error.to_string()),
+        };
+        if let Some(problem) = &problem {
+            eprintln!("Scheduled backup failed: {problem}");
         }
+        *state.backup_problem.lock().unwrap() = problem;
     }
 }
 
@@ -520,11 +546,7 @@ async fn public_collection(State(state): State<AppState>) -> ApiResult<Response>
 async fn visible_photo(state: AppState, path: String, thumb: bool) -> ApiResult<Response> {
     let store = state.store.clone();
     let file = blocking(move || {
-        let loaded = store.load()?;
-        // Nothing is public while the showcase is off.
-        let visible = project(&loaded.collection)
-            .is_some_and(|public| public.photo_paths().contains(path.as_str()));
-        if !visible {
+        if !store.with_collection(|collection| shows_photo(collection, &path))? {
             return Err(PhotoError::NotFound(path).into());
         }
         Ok(if thumb {
@@ -555,12 +577,14 @@ async fn public_thumb(
 
 async fn list_backups(State(state): State<AppState>) -> ApiResult<Json<Value>> {
     let store = state.store.clone();
-    let (backups, settings) = blocking(move || {
-        let settings = store.load()?.collection.settings.backups;
-        Ok((store.auto_backups()?, settings))
-    })
-    .await?;
-    Ok(Json(json!({ "scheduled": backups, "settings": settings })))
+    let (backups, missing) =
+        blocking(move || Ok((store.auto_backups()?, store.missing_photos()?))).await?;
+    let problem = state.backup_problem.lock().unwrap().clone();
+    Ok(Json(json!({
+        "scheduled": backups,
+        "problem": problem,
+        "missing_photos": missing,
+    })))
 }
 
 /// `YYYY-MM-DD` (UTC) for a millisecond timestamp.
@@ -581,21 +605,27 @@ fn date_of(ms: i64) -> String {
 async fn export_backup(State(state): State<AppState>) -> ApiResult<Response> {
     let store = state.store.clone();
     let at = now();
-    let file = blocking(move || {
-        let file = tempfile::Builder::new()
-            .prefix(".export-")
+    let zip = blocking(move || {
+        let zip = tempfile::Builder::new()
+            .prefix(EXPORT_PREFIX)
             .suffix(".zip")
             .tempfile_in(store.backups_dir())
-            .map_err(ApiError::internal)?;
-        store.write_backup(file.path(), "manual", VERSION, at)?;
-        Ok(file)
+            .map_err(ApiError::internal)?
+            .into_temp_path();
+        store.write_backup(&zip, "manual", VERSION, at)?;
+        Ok(zip)
     })
     .await?;
-    // The temporary file is removed when `file` is dropped after reading.
-    let bytes = tokio::fs::read(file.path())
+    let file = tokio::fs::File::open(&zip)
         .await
         .map_err(ApiError::internal)?;
-    drop(file);
+    let length = file.metadata().await.map_err(ApiError::internal)?.len();
+    // Sent piece by piece: a backup can be larger than a small server's memory.
+    // The temporary file is deleted along with the stream, sent or not.
+    let pieces = ReaderStream::with_capacity(file, 64 * 1024).map(move |piece| {
+        let _keep = &zip;
+        piece
+    });
     let disposition = format!(
         "attachment; filename=\"inkubator-backup-{}.zip\"",
         date_of(at)
@@ -603,10 +633,11 @@ async fn export_backup(State(state): State<AppState>) -> ApiResult<Response> {
     Ok((
         [
             (header::CONTENT_TYPE, "application/zip".to_string()),
+            (header::CONTENT_LENGTH, length.to_string()),
             (header::CONTENT_DISPOSITION, disposition),
             (header::CACHE_CONTROL, "no-store".to_string()),
         ],
-        Body::from(bytes),
+        Body::from_stream(pieces),
     )
         .into_response())
 }
@@ -625,7 +656,7 @@ async fn restore_backup(
 
     let store = state.store.clone();
     let mut file = tempfile::Builder::new()
-        .prefix(".upload-")
+        .prefix(UPLOAD_PREFIX)
         .suffix(".zip")
         .tempfile_in(store.backups_dir())
         .map_err(ApiError::internal)?;

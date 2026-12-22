@@ -28,6 +28,15 @@ pub struct Collection {
 }
 
 impl Collection {
+    /// The photos of all pens, inks and swatches.
+    pub fn images(&self) -> impl Iterator<Item = &Image> {
+        self.pens
+            .iter()
+            .flat_map(|p| &p.images)
+            .chain(self.inks.iter().flat_map(|i| &i.images))
+            .chain(self.swatches.iter().flat_map(|s| &s.images))
+    }
+
     pub fn empty() -> Self {
         Self {
             schema_version: SCHEMA_VERSION,
@@ -554,7 +563,6 @@ pub struct BackupSettings {
     /// Automatic backups kept before the oldest is deleted.
     pub keep: u32,
     pub keep_replaced_photos: bool,
-    pub validate_on_import: bool,
 }
 
 impl BackupSettings {
@@ -567,7 +575,6 @@ impl Default for BackupSettings {
             frequency: BackupFrequency::Daily,
             keep: 30,
             keep_replaced_photos: false,
-            validate_on_import: true,
         }
     }
 }

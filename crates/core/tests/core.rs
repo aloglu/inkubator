@@ -2,7 +2,7 @@ mod common;
 
 use common::*;
 use inkubator_core::retention::apply_retention;
-use inkubator_core::storage::{revision_of, EMPTY_REVISION};
+use inkubator_core::storage::{parse_collection, revision_of, EMPTY_REVISION};
 use inkubator_core::*;
 
 fn problems(c: &Collection) -> Vec<String> {
@@ -259,4 +259,13 @@ fn settings_saved_before_update_checks_existed_check_for_updates() {
     value.as_object_mut().unwrap().remove("check_for_updates");
     let settings: Settings = serde_json::from_value(value).unwrap();
     assert!(settings.check_for_updates);
+}
+
+#[test]
+fn collections_with_the_removed_backup_switch_still_load() {
+    let mut raw = serde_json::to_value(Collection::empty()).unwrap();
+    raw["settings"]["backups"]["validate_on_import"] = serde_json::json!(true);
+    let bytes = serde_json::to_vec(&raw).unwrap();
+    let loaded = parse_collection(&bytes, std::path::Path::new("x")).unwrap();
+    assert_eq!(loaded, Collection::empty());
 }

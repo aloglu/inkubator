@@ -9,8 +9,9 @@
 //!
 //! Restoring checks everything before touching the current data: archive size
 //! and entry limits, safe paths, the collection's format and validity, and that
-//! every referenced photo is present and decodes. The current state is saved as
-//! a backup first, so a restore can always be undone.
+//! every referenced photo is present and decodes (except photos the manifest
+//! says were already gone). The current state is saved as a backup first, so a
+//! restore can always be undone.
 
 use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
@@ -21,9 +22,13 @@ use serde::{Deserialize, Serialize};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
-use crate::model::{BackupFrequency, Collection, Timestamp, SCHEMA_VERSION};
+use crate::commands::referenced_images;
+use crate::model::{BackupFrequency, Timestamp, SCHEMA_VERSION};
 use crate::photos::{self, section_of};
-use crate::storage::{parse_collection, Loaded, Store, StoreError, COLLECTION_FILE};
+use crate::storage::{
+    parse_collection, revision_of, Loaded, Store, StoreError, COLLECTION_FILE, RESTORE_PREFIX,
+    STAGED_INFIX,
+};
 
 pub const MAX_BACKUP_BYTES: u64 = 1024 * 1024 * 1024;
 pub const MAX_EXPANDED_BYTES: u64 = 2 * 1024 * 1024 * 1024;
@@ -31,6 +36,9 @@ pub const MAX_ENTRIES: usize = 20_000;
 const MANIFEST_FILE: &str = "manifest.json";
 const MANIFEST_KIND: &str = "inkubator-backup";
 const REPLACED_DIR: &str = "replaced-photos";
+/// The photos from before a restore, while the new ones take their place. The
+/// rest of the name is the revision of the collection being restored.
+const OLD_IMAGES_PREFIX: &str = ".images-before-";
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 
 #[derive(Debug, thiserror::Error)]
@@ -87,6 +95,10 @@ pub struct Manifest {
     pub inks: usize,
     pub swatches: usize,
     pub photos: usize,
+    /// Photos the collection names that could not be read when this was made.
+    /// The rest is still worth keeping, so they do not stop a backup.
+    #[serde(default)]
+    pub missing_photos: Vec<String>,
 }
 
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
@@ -96,18 +108,6 @@ pub struct BackupFile {
     pub file_name: String,
     pub created_at: Timestamp,
     pub bytes: u64,
-}
-
-fn referenced_photos(c: &Collection) -> Vec<String> {
-    let mut seen = HashSet::new();
-    c.pens
-        .iter()
-        .flat_map(|p| &p.images)
-        .chain(c.inks.iter().flat_map(|i| &i.images))
-        .chain(c.swatches.iter().flat_map(|s| &s.images))
-        .map(|image| image.path.clone())
-        .filter(|path| seen.insert(path.clone()))
-        .collect()
 }
 
 fn frequency_ms(frequency: BackupFrequency) -> Option<i64> {
@@ -153,8 +153,7 @@ impl Store {
         now: Timestamp,
     ) -> Result<Manifest> {
         let Loaded { collection, .. } = self.load_unlocked()?;
-        let photos = referenced_photos(&collection);
-        let manifest = Manifest {
+        let mut manifest = Manifest {
             kind: MANIFEST_KIND.to_string(),
             schema_version: SCHEMA_VERSION,
             app_version: app_version.to_string(),
@@ -163,13 +162,14 @@ impl Store {
             pens: collection.pens.len(),
             inks: collection.inks.len(),
             swatches: collection.swatches.len(),
-            photos: photos.len(),
+            photos: 0,
+            missing_photos: Vec::new(),
         };
 
         let parent = destination.parent().unwrap_or(Path::new("."));
         fs::create_dir_all(parent).map_err(io_error("could not create", parent))?;
         let staged = parent.join(format!(
-            ".{}.tmp-{}",
+            ".{}{STAGED_INFIX}{}",
             destination
                 .file_name()
                 .and_then(|n| n.to_str())
@@ -189,19 +189,23 @@ impl Store {
             // Photos are already compressed.
             let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
 
-            zip.start_file(MANIFEST_FILE, deflated).map_err(zip_error)?;
-            zip.write_all(&serde_json::to_vec_pretty(&manifest).expect("manifest serializes"))
-                .map_err(io_error("could not write", &staged))?;
             zip.start_file(COLLECTION_FILE, deflated)
                 .map_err(zip_error)?;
             zip.write_all(&serde_json::to_vec_pretty(&collection).expect("collection serializes"))
                 .map_err(io_error("could not write", &staged))?;
 
-            for photo in &photos {
-                let path = self
-                    .photo_file(photo)
-                    .map_err(|_| BackupError::MissingPhoto(photo.clone()))?;
-                let bytes = fs::read(&path).map_err(io_error("could not read", &path))?;
+            let mut photos: Vec<_> = referenced_images(&collection).into_iter().collect();
+            photos.sort();
+            for photo in photos {
+                let bytes = self
+                    .photo_file(&photo)
+                    .ok()
+                    .and_then(|path| fs::read(path).ok());
+                let Some(bytes) = bytes else {
+                    manifest.missing_photos.push(photo);
+                    continue;
+                };
+                manifest.photos += 1;
                 zip.start_file(format!("images/{photo}"), stored)
                     .map_err(zip_error)?;
                 zip.write_all(&bytes)
@@ -219,6 +223,10 @@ impl Store {
                         .map_err(io_error("could not write", &staged))?;
                 }
             }
+
+            zip.start_file(MANIFEST_FILE, deflated).map_err(zip_error)?;
+            zip.write_all(&serde_json::to_vec_pretty(&manifest).expect("manifest serializes"))
+                .map_err(io_error("could not write", &staged))?;
 
             let file = zip.finish().map_err(zip_error)?;
             file.sync_all()
@@ -305,7 +313,7 @@ impl Store {
     ) -> Result<Loaded> {
         let stage = self
             .root()
-            .join(format!(".restore-{}", uuid::Uuid::new_v4().simple()));
+            .join(format!("{RESTORE_PREFIX}{}", uuid::Uuid::new_v4().simple()));
         let result = self.restore_from_stage(zip_path, &stage, expected_revision, app_version, now);
         let _ = fs::remove_dir_all(&stage);
         result
@@ -327,7 +335,10 @@ impl Store {
         let collection_bytes =
             fs::read(stage.join(COLLECTION_FILE)).map_err(|_| BackupError::NotABackup)?;
         let collection = parse_collection(&collection_bytes, &stage.join(COLLECTION_FILE))?;
-        for photo in referenced_photos(&collection) {
+        for photo in referenced_images(&collection) {
+            if manifest.missing_photos.contains(&photo) {
+                continue;
+            }
             let path = stage.join("images").join(&photo);
             let bytes = fs::read(&path).map_err(|_| BackupError::MissingPhoto(photo.clone()))?;
             photos::decode(&bytes).map_err(|e| BackupError::BadPhoto {
@@ -350,11 +361,13 @@ impl Store {
         }
 
         // Swap the photo folders, then write the collection. If writing fails,
-        // put the old photos back.
+        // put the old photos back; if the power fails, `finish_interrupted_restore`
+        // tells from the name whether the new collection was written.
         let images = self.images_dir();
-        let old_images = self
-            .root()
-            .join(format!(".images-old-{}", uuid::Uuid::new_v4().simple()));
+        let old_images = self.root().join(format!(
+            "{OLD_IMAGES_PREFIX}{}",
+            revision_of(&collection_bytes)
+        ));
         fs::rename(&images, &old_images).map_err(io_error("could not move", &images))?;
         let staged_images = stage.join("images");
         fs::create_dir_all(&staged_images).map_err(io_error("could not create", &staged_images))?;
@@ -382,6 +395,38 @@ impl Store {
         self.ensure_tree()?;
 
         Ok(loaded)
+    }
+}
+
+impl Store {
+    /// Completes or undoes a restore that a crash or power cut interrupted while
+    /// the photo folders were being swapped, so that the photos on disk are the
+    /// ones the collection on disk names.
+    pub(crate) fn finish_interrupted_restore(&self) -> std::result::Result<(), StoreError> {
+        let failed = |source| StoreError::Io {
+            action: "could not finish an interrupted restore in",
+            path: self.root().to_path_buf(),
+            source,
+        };
+        for entry in fs::read_dir(self.root()).map_err(failed)? {
+            let old_images = entry.map_err(failed)?.path();
+            let name = old_images.file_name().unwrap_or_default().to_string_lossy();
+            let Some(new_revision) = name.strip_prefix(OLD_IMAGES_PREFIX) else {
+                continue;
+            };
+            let images = self.images_dir();
+            let written = fs::read(self.collection_path())
+                .is_ok_and(|bytes| revision_of(&bytes) == new_revision);
+            if images.exists() && written {
+                fs::remove_dir_all(&old_images).map_err(failed)?;
+                continue;
+            }
+            if images.exists() {
+                fs::remove_dir_all(&images).map_err(failed)?;
+            }
+            fs::rename(&old_images, &images).map_err(failed)?;
+        }
+        Ok(())
     }
 }
 
@@ -459,7 +504,7 @@ fn extract(zip_path: &Path, destination: &Path) -> Result<()> {
         if entry.is_dir() {
             continue;
         }
-        let name = entry.name().to_string();
+        let name = entry.name().map_err(zip_error)?.into_owned();
         let safe = entry
             .enclosed_name()
             .is_some_and(|p| p.to_string_lossy().replace('\\', "/") == name);

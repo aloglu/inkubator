@@ -178,3 +178,59 @@ fn slugs_are_filename_safe() {
     assert_eq!(slug("../.."), "photo");
     assert_eq!(slug(&"a".repeat(200)).len(), 80);
 }
+
+/// A JPEG as a phone held upright saves it: the picture lies on its side, with
+/// an EXIF note (orientation 6) to turn it a quarter to the right.
+fn phone_jpeg(width: u32, height: u32) -> Vec<u8> {
+    // Left half red, right half blue.
+    let image = image::RgbImage::from_fn(width, height, |x, _| {
+        image::Rgb(if x < width / 2 {
+            [220, 0, 0]
+        } else {
+            [0, 0, 220]
+        })
+    });
+    let mut jpeg = Cursor::new(Vec::new());
+    image.write_to(&mut jpeg, image::ImageFormat::Jpeg).unwrap();
+    let jpeg = jpeg.into_inner();
+    let exif = b"\xff\xe1\x00\x22Exif\0\0MM\0\x2a\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0\x06\0\0\0\0\0\0";
+    [&jpeg[..2], exif, &jpeg[2..]].concat()
+}
+
+#[test]
+fn phone_photos_are_stored_upright() {
+    let (_dir, store) = store();
+    let path = store
+        .add_photo(ImageSection::Pens, &phone_jpeg(64, 32), "phone")
+        .unwrap();
+    let file = store.photo_file(&path).unwrap();
+    assert_eq!(dimensions(&file), (32, 64));
+    let photo = image::open(&file).unwrap().to_rgb8();
+    assert!(photo.get_pixel(16, 8)[0] > 150, "red on top");
+    assert!(photo.get_pixel(16, 56)[2] > 150, "blue below");
+    assert_eq!(dimensions(&store.thumbnail_file(&path).unwrap()), (32, 64));
+}
+
+#[test]
+fn only_stored_photos_can_be_attached() {
+    let (_dir, store) = store();
+    let save = |path: &str, revision: &str| {
+        let mut image = Image::new("img_1", path);
+        image.primary = true;
+        let pen = Pen {
+            images: vec![image],
+            ..pen("pen_1")
+        };
+        store.apply(Command::SavePen { pen }, revision, T0)
+    };
+    let refused = save("pens/nowhere.webp", EMPTY_REVISION);
+    assert!(matches!(refused, Err(StoreError::NoSuchPhoto(_))));
+
+    let path = store
+        .add_photo(ImageSection::Pens, &png(20, 10), "a")
+        .unwrap();
+    let (loaded, _) = save(&path, EMPTY_REVISION).unwrap();
+    // A file lost later must not lock its item.
+    std::fs::remove_file(store.images_dir().join(&path)).unwrap();
+    assert!(save(&path, &loaded.revision).is_ok());
+}

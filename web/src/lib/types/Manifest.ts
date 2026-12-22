@@ -4,4 +4,9 @@ export type Manifest = { kind: string, schema_version: number, app_version: stri
 /**
  * Why the backup was made: "manual", "scheduled", "before-restore".
  */
-reason: string, pens: number, inks: number, swatches: number, photos: number, };
+reason: string, pens: number, inks: number, swatches: number, photos: number, 
+/**
+ * Photos the collection names that could not be read when this was made.
+ * The rest is still worth keeping, so they do not stop a backup.
+ */
+missing_photos: Array<string>, };

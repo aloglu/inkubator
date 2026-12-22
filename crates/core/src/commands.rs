@@ -117,14 +117,8 @@ pub fn apply(
     Ok(Outcome { unused_images })
 }
 
-fn referenced_images(c: &Collection) -> HashSet<String> {
-    c.pens
-        .iter()
-        .flat_map(|p| &p.images)
-        .chain(c.inks.iter().flat_map(|i| &i.images))
-        .chain(c.swatches.iter().flat_map(|s| &s.images))
-        .map(|image| image.path.clone())
-        .collect()
+pub(crate) fn referenced_images(c: &Collection) -> HashSet<String> {
+    c.images().map(|image| image.path.clone()).collect()
 }
 
 fn pen_label(pen: &Pen) -> String {

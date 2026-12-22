@@ -164,7 +164,7 @@ async fn run(config: Config) -> ExitCode {
     } else {
         None
     };
-    tokio::spawn(run_backup_schedule(state.store.clone()));
+    tokio::spawn(run_backup_schedule(state.clone()));
 
     let listener = match tokio::net::TcpListener::bind(address).await {
         Ok(listener) => listener,

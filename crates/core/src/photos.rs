@@ -9,8 +9,9 @@ use std::fs;
 use std::io::{self, Cursor};
 use std::path::{Component, Path, PathBuf};
 
-use image::{ImageReader, Limits};
+use image::{DynamicImage, ImageDecoder, ImageReader, Limits};
 
+use crate::commands::referenced_images;
 use crate::images::{is_managed_image_path, ImageSection};
 use crate::storage::{atomic_write, Store, StoreError};
 
@@ -59,8 +60,9 @@ pub fn section_of(path: &str) -> Option<ImageSection> {
         .find(|section| is_managed_image_path(path, *section))
 }
 
-/// Decodes a photo, refusing oversized or unreadable files.
-pub fn decode(bytes: &[u8]) -> Result<image::DynamicImage> {
+/// Decodes a photo, refusing oversized or unreadable files. Phones store photos
+/// as the sensor saw them with a note on how to turn them; they come out upright.
+pub fn decode(bytes: &[u8]) -> Result<DynamicImage> {
     if bytes.len() > MAX_UPLOAD_BYTES {
         return Err(PhotoError::TooLarge);
     }
@@ -77,11 +79,16 @@ pub fn decode(bytes: &[u8]) -> Result<image::DynamicImage> {
     }
     let mut limits = Limits::default();
     limits.max_alloc = Some(MAX_DECODE_ALLOC);
-    let mut decoder = reader()?;
-    decoder.limits(limits);
-    decoder
-        .decode()
-        .map_err(|e| PhotoError::Unreadable(e.to_string()))
+    let mut reader = reader()?;
+    reader.limits(limits);
+    let upright = || {
+        let mut decoder = reader.into_decoder()?;
+        let orientation = decoder.orientation()?;
+        let mut image = DynamicImage::from_decoder(decoder)?;
+        image.apply_orientation(orientation);
+        Ok(image)
+    };
+    upright().map_err(|e: image::ImageError| PhotoError::Unreadable(e.to_string()))
 }
 
 /// Re-encodes `bytes` as WebP whose long side is at most `max_edge`.
@@ -215,18 +222,11 @@ impl Store {
     pub fn retire_photos(&self, paths: &[String], keep: bool) -> Result<Vec<String>> {
         let _lock = self.lock();
         let collection = self.load_unlocked()?.collection;
-        let referenced: std::collections::HashSet<&str> = collection
-            .pens
-            .iter()
-            .flat_map(|p| &p.images)
-            .chain(collection.inks.iter().flat_map(|i| &i.images))
-            .chain(collection.swatches.iter().flat_map(|s| &s.images))
-            .map(|image| image.path.as_str())
-            .collect();
+        let referenced = referenced_images(&collection);
 
         let mut retired = Vec::new();
         for relative in paths {
-            if referenced.contains(relative.as_str()) || section_of(relative).is_none() {
+            if referenced.contains(relative) || section_of(relative).is_none() {
                 continue;
             }
             let thumb = resolve_inside(&self.thumbnails_dir(), relative)?;

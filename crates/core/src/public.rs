@@ -60,17 +60,19 @@ pub struct PublicActivity {
     pub previous_ink_id: Option<String>,
 }
 
-impl PublicCollection {
-    /// Photos a visitor may load.
-    pub fn photo_paths(&self) -> HashSet<&str> {
-        self.pens
-            .iter()
-            .flat_map(|p| &p.images)
-            .chain(self.inks.iter().flat_map(|i| &i.images))
-            .chain(self.swatches.iter().flat_map(|s| &s.images))
-            .map(|image| image.path.as_str())
-            .collect()
-    }
+/// Which kinds of item visitors see: pens, inks, swatches.
+fn visible_kinds(s: &ShowcaseSettings) -> [bool; 3] {
+    // Swatches only make sense next to their inks.
+    [s.show_pens, s.show_inks, s.show_swatches && s.show_inks].map(|shown| s.enabled && shown)
+}
+
+/// Whether a visitor may load a photo: only those of items they can see.
+pub fn shows_photo(c: &Collection, path: &str) -> bool {
+    let [pens, inks, swatches] = visible_kinds(&c.settings.showcase);
+    let has = |images: &[Image]| images.iter().any(|image| image.path == path);
+    (pens && c.pens.iter().any(|p| has(&p.images)))
+        || (inks && c.inks.iter().any(|i| has(&i.images)))
+        || (swatches && c.swatches.iter().any(|s| has(&s.images)))
 }
 
 pub fn project(c: &Collection) -> Option<PublicCollection> {
@@ -78,10 +80,7 @@ pub fn project(c: &Collection) -> Option<PublicCollection> {
     if !s.enabled {
         return None;
     }
-    let show_pens = s.show_pens;
-    let show_inks = s.show_inks;
-    // Swatches only make sense next to their inks.
-    let show_swatches = s.show_swatches && show_inks;
+    let [show_pens, show_inks, show_swatches] = visible_kinds(s);
 
     let pens: Vec<Pen> = if show_pens {
         c.pens

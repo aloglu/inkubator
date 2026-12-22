@@ -23,6 +23,8 @@ getrandom = "0.3"
 sha2 = "0.11"
 tempfile = "3"
 http-body-util = "0.1"
+futures-util = { version = "0.3", default-features = false }
+tokio-util = { version = "0.7", features = ["io"] }
 dirs = "6"
 # Pure Rust from 0.6 on: 0.5 needs OpenSSL, which the static Linux and Windows
 # release builds do without.

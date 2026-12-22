@@ -66,6 +66,8 @@
   let price = $state(original.price === null ? '' : String(original.price));
   let bought = $state(original.purchased_on ?? '');
   let error = $state('');
+  /** Photos on their way to the server; saving waits for them. */
+  let uploading = $state(0);
   /** The photo shown in the crop tool, if any. */
   let adjusting: string | undefined = $state();
 
@@ -110,7 +112,7 @@
 
   async function cancel() {
     if (
-      dirty &&
+      (dirty || uploading > 0) &&
       !(await ui.confirm({
         title: 'Discard changes?',
         message: isNew ? 'This pen has not been saved.' : `Your changes to ${original.model || original.brand} have not been saved.`,
@@ -169,6 +171,7 @@
         <p class="kicker">Photos</p>
         <PhotoList
           bind:images={draft.images}
+          bind:uploading
           {adjusting}
           onadjust={(id) => (adjusting = id)}
           section="pens"
@@ -267,7 +270,7 @@
     </span>
     <div class="buttons">
       <Button variant="ghost" onclick={cancel}>Cancel</Button>
-      <Button type="submit" form="pen-form" icon="check" disabled={collection.saving}>{isNew ? 'Add pen' : 'Save pen'}</Button>
+      <Button type="submit" form="pen-form" icon="check" disabled={collection.saving || uploading > 0}>{isNew ? 'Add pen' : 'Save pen'}</Button>
     </div>
   {/snippet}
 </Sheet>

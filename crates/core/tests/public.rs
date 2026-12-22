@@ -1,7 +1,7 @@
 mod common;
 
 use common::*;
-use inkubator_core::public::{project, PublicCollection, RECENT_ACTIVITY_LIMIT};
+use inkubator_core::public::{project, shows_photo, PublicCollection, RECENT_ACTIVITY_LIMIT};
 use inkubator_core::*;
 
 /// The visitor's view of a collection whose showcase is on.
@@ -102,7 +102,7 @@ fn hiding_inks_hides_swatches_fills_and_inking_activity() {
     let p = public(&c);
     assert!(p.inks.is_empty() && p.swatches.is_empty() && p.fills.is_empty());
     assert!(p.activity.iter().all(|a| a.action != Action::Inked));
-    assert!(p.photo_paths().is_empty());
+    assert!(!shows_photo(&c, "swatches/a.webp"));
 }
 
 #[test]
@@ -137,11 +137,14 @@ fn activity_is_stripped_and_limited() {
 
 #[test]
 fn only_visible_photos_are_listed() {
-    let p = public(&showcase());
-    assert!(p.photo_paths().contains("swatches/a.webp"));
     let mut c = showcase();
+    assert!(shows_photo(&c, "swatches/a.webp"));
+    assert!(!shows_photo(&c, "swatches/b.webp"), "no such photo");
     c.settings.showcase.show_swatches = false;
-    assert!(!public(&c).photo_paths().contains("swatches/a.webp"));
+    assert!(!shows_photo(&c, "swatches/a.webp"));
+    c.settings.showcase.show_swatches = true;
+    c.settings.showcase.enabled = false;
+    assert!(!shows_photo(&c, "swatches/a.webp"), "the showcase is off");
 }
 
 #[test]

@@ -722,6 +722,18 @@ async fn backups_export_and_restore() {
     let export = s.send(get("/api/backups/export", Some(&cookie))).await;
     assert_eq!(export.status, StatusCode::OK);
     assert_eq!(export.headers[header::CONTENT_TYPE], "application/zip");
+    assert_eq!(
+        export.headers[header::CONTENT_LENGTH],
+        export.bytes.len().to_string()
+    );
+    assert!(
+        !s.dir.path().join("backups").read_dir().unwrap().any(|f| f
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".export-")),
+        "the temporary file is gone once sent"
+    );
     assert!(export.headers[header::CONTENT_DISPOSITION]
         .to_str()
         .unwrap()
@@ -769,6 +781,37 @@ async fn backups_export_and_restore() {
         ))
         .await;
     assert_eq!(reply.status, StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn photos_no_backup_can_hold_are_reported() {
+    let s = server();
+    let cookie = s.login().await;
+    let photo = s
+        .send(bytes_request("/api/uploads/pens?name=M800", &cookie, png()))
+        .await
+        .json()["path"]
+        .clone();
+    let mut with_photo = pen("pen_1", 560.0);
+    with_photo["images"] = json!([{ "id": "img_1", "path": photo, "primary": true, "rotation": 0, "focus_x": 0.5, "focus_y": 0.5, "zoom": 1.0 }]);
+    let save = json!({ "type": "save_pen", "pen": with_photo });
+    assert_eq!(s.command(&cookie, save).await.status, StatusCode::OK);
+    let list = || s.send(get("/api/backups", Some(&cookie)));
+    let fine = list().await.json();
+    assert_eq!(fine["missing_photos"], json!([]));
+    assert!(fine["problem"].is_null());
+
+    std::fs::remove_file(s.dir.path().join("images").join(photo.as_str().unwrap())).unwrap();
+    assert_eq!(list().await.json()["missing_photos"], json!([photo]));
+    let export = s.send(get("/api/backups/export", Some(&cookie))).await;
+    assert_eq!(export.status, StatusCode::OK, "{:?}", export.json());
+
+    with_photo["images"][0]["path"] = json!("pens/nowhere.webp");
+    let save = json!({ "type": "save_pen", "pen": with_photo });
+    assert_eq!(
+        s.command(&cookie, save).await.json()["code"],
+        "no_such_photo"
+    );
 }
 
 #[tokio::test]

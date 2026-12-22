@@ -5,4 +5,4 @@ export type BackupSettings = { frequency: BackupFrequency,
 /**
  * Automatic backups kept before the oldest is deleted.
  */
-keep: number, keep_replaced_photos: boolean, validate_on_import: boolean, };
+keep: number, keep_replaced_photos: boolean, };

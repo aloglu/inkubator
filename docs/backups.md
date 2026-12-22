@@ -23,6 +23,10 @@ from losing the disk they are on. For that, also keep a copy elsewhere: export
 one now and then (below), or let your NAS backup tool or cloud sync include
 the data folder.
 
+If an automatic backup fails, this is where Inkubator says why; it tries again
+every hour. It also names photos whose files have gone missing from the data
+folder. Those cannot be in a backup, but everything else still is.
+
 ## Making a backup yourself
 
 **Settings → Backups → Export backup** downloads a `.zip` of everything. Keep it

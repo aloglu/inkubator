@@ -247,7 +247,15 @@ The owner asked for an audit and for the user name and password to go in favor o
 - **Smoke test:** `docker/passkey.mjs` plays a device with a passkey. The password path in `docker/smoke-test.sh` is only for `PREVIOUS_IMAGE` 3.0.2 or older; remove it once upgrades from those are no longer tested.
 - **Not tried:** real phones, security keys and password managers (a software authenticator in the tests and Chromium's virtual one in a browser were used).
 
-The audit's findings that are not fixed are in the follow-ups below.
+## Audit fixes (2026-12-22)
+
+- **Backups survive missing photos.** A photo that cannot be read is left out and named in the manifest (`missing_photos`), and restoring accepts exactly those gaps. Before, one lost file stopped every scheduled backup, Export and Restore. Settings → Backups names missing photos and shows why the last automatic backup failed (`GET /api/backups`: `problem`, `missing_photos`). A command may only attach photos that are stored (`no_such_photo`); items that lost a photo earlier can still be edited.
+- **Photos are stored upright:** the EXIF orientation is applied before re-encoding. Photos stored sideways earlier stay so until rotated or added again.
+- **Saving waits for photos that are still uploading,** and closing an editor then asks first.
+- **"Check backups before restoring" is gone:** the switch did nothing, restoring always checks. `parse_collection` drops the old `validate_on_import` key; 3.0.2 and older cannot read a collection saved by a newer version.
+- **Restores survive a crash.** The old photos wait in `.images-before-<revision of the restored collection>`; the next start compares that with the stored collection and either finishes the restore or puts the old photos back. Opening the folder also deletes leftover `.restore-*`, `.upload-*`, `.export-*` and `*.tmp-*` files.
+- **Less work per request:** a public photo is checked with `shows_photo` against the collection in memory, without copying or projecting it; Export is streamed from disk.
+- **Hardening:** a full Content-Security-Policy (only this server's own content; inline styles and WebAssembly are allowed, the latter for HEIC), CI actions pinned to commits, `zip` 9.
 
 ## Follow-ups (do not lose)
 
@@ -260,14 +268,8 @@ The audit's findings that are not fixed are in the follow-ups below.
 - **Zip timestamps:** backup zip entries carry no modification time (shown as 1980-01-01). Set real times (zip crate `time` feature) — cosmetic.
 - **Versions:** the crates and `web/package.json` are `3.0.2` (set together; the 2.x version-sync scripts are gone).
 - **Sign-in lockout behind a proxy — resolved** by the passkeys (2026-12-22): there is no password to guess and no lockout any more.
-- **One missing photo stops every backup (audit, 2026-12-22):** if the collection names a photo whose file is gone, both the scheduled backup and Export fail (`MissingPhoto`, reproduced), and so does restoring, which makes a safety backup with the same code. The scheduled failure is only logged; Settings just keeps showing an old date. The server also accepts items naming photos that do not exist. Back up what is there, say what is missing, and show failures in Settings.
-- **Phone photos can be stored sideways (audit):** the EXIF orientation is ignored when photos are converted (`photos.rs`; reproduced with an orientation-6 JPEG). Rotating by hand works around it.
-- **Saving while a photo uploads loses the photo (audit, from reading):** the editors' Save waits for `collection.saving` only, not for PhotoList's uploads.
-- **"Check backups before restoring" does nothing (audit):** `validate_on_import` is never read; restoring always checks. Remove the switch.
-- **Work per request (audit, from reading):** every public photo or thumbnail request clones and projects the whole collection (`visible_photo`); Export reads the whole zip into memory, risky on a Raspberry Pi with many photos.
-- **Leftovers of a crash during a restore (audit, from reading):** `.images-old-*`, `.restore-*` and `.upload-*.zip` can stay behind, and with bad timing `images/` is left without its photos while they sit in `.images-old-*`. Recover or clean up at startup.
-- **`zip` 8 advisories (audit):** fixed only in 9.x; they concern functions Inkubator does not use. Take the major update when convenient.
-- **Hardening (audit):** the Content-Security-Policy sets only `frame-ancestors`; CI actions are pinned by tag, not commit; `import-v2` copies photos unchanged, so location data inside them, if any, stays.
+- **Location data in imported photos:** `import-v2` copies 2.x photos unchanged, so any location data inside them stays. Photos added in 3.0 are re-encoded and carry none.
+- **A damaged photo makes a backup unrestorable:** restoring refuses a backup holding a photo that does not decode, also when the file was already damaged when the backup was made (backups copy photo files without decoding them). Consider restoring it as it was, with a warning.
 - **Unraid guide:** consider suggesting `/mnt/cache/appdata/inkubator` (or an exclusive appdata share) as the host path, which bypasses `shfs` entirely.
 - **Photo encoding:** photos and thumbnails are lossy WebP (quality 82) via the `webp` crate (builds libwebp from source; needs a C compiler in build environments). The `image` crate alone only writes lossless WebP, which made thumbnails larger than photos.
 - **Test setups next to the real install (owner's request, 2026-10-07):** once 3.0 is in daily use, the owner tests changes without touching the main installation. With the server-only decision this is a second container (or plain program) with its own data folder and port, optionally started from a copy of the real data. The documentation should show how.

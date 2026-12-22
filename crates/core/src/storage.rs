@@ -35,6 +35,11 @@ use crate::validate::{validate, ValidationError};
 
 pub const COLLECTION_FILE: &str = "inkubator.json";
 const LOCK_FILE: &str = ".inkubator.lock";
+/// Temporary names, all cleaned up when the folder is next opened.
+pub(crate) const RESTORE_PREFIX: &str = ".restore-";
+pub(crate) const STAGED_INFIX: &str = ".tmp-";
+pub const UPLOAD_PREFIX: &str = ".upload-";
+pub const EXPORT_PREFIX: &str = ".export-";
 /// Revision reported when no collection has been saved yet.
 pub const EMPTY_REVISION: &str = "empty";
 
@@ -63,6 +68,8 @@ pub enum StoreError {
     Conflict { current: String },
     #[error(transparent)]
     Command(#[from] CommandError),
+    #[error("photo {0} is not stored here; add it again")]
+    NoSuchPhoto(String),
 }
 
 type Result<T> = std::result::Result<T, StoreError>;
@@ -117,7 +124,9 @@ impl Store {
                 current: Mutex::default(),
             }),
         };
+        store.finish_interrupted_restore()?;
         store.ensure_tree()?;
+        store.remove_leftovers();
         Ok(store)
     }
 
@@ -158,6 +167,43 @@ impl Store {
         Ok(())
     }
 
+    /// Photos the collection names whose files are gone, in order.
+    pub fn missing_photos(&self) -> Result<Vec<String>> {
+        let named = self.with_collection(commands::referenced_images)?;
+        let mut missing: Vec<String> = named
+            .into_iter()
+            .filter(|path| self.photo_file(path).is_err())
+            .collect();
+        missing.sort();
+        Ok(missing)
+    }
+
+    /// Deletes temporary files that a crash or power cut left behind. Only while
+    /// opening: nothing else is using the folder then.
+    fn remove_leftovers(&self) {
+        let backups = self.backups_dir();
+        let mut dirs = vec![self.root.clone(), backups.join("auto"), backups];
+        for photos in [self.images_dir(), self.thumbnails_dir()] {
+            dirs.extend(ImageSection::ALL.map(|section| photos.join(section.dir())));
+        }
+        for entry in dirs
+            .iter()
+            .filter_map(|dir| fs::read_dir(dir).ok())
+            .flatten()
+        {
+            let Ok(entry) = entry else { continue };
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.starts_with(RESTORE_PREFIX) {
+                let _ = fs::remove_dir_all(entry.path());
+            } else if name.starts_with(UPLOAD_PREFIX)
+                || name.starts_with(EXPORT_PREFIX)
+                || (name.starts_with('.') && name.contains(STAGED_INFIX))
+            {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+    }
+
     /// Makes changes take turns for the life of the returned guard.
     pub(crate) fn lock(&self) -> MutexGuard<'_, ()> {
         // A panic mid-change leaves the files whole (writes are atomic).
@@ -172,6 +218,15 @@ impl Store {
             .current
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Looks at the collection without copying it. Keep `look` quick: everything
+    /// else that needs the collection waits for it.
+    pub fn with_collection<T>(&self, look: impl FnOnce(&Collection) -> T) -> Result<T> {
+        if let Some(loaded) = self.current().as_ref() {
+            return Ok(look(&loaded.collection));
+        }
+        Ok(look(&self.load()?.collection))
     }
 
     /// Reads the collection. A root with no collection yet yields an empty one.
@@ -254,9 +309,16 @@ impl Store {
         if revision != expected_revision {
             return Err(StoreError::Conflict { current: revision });
         }
+        let before = commands::referenced_images(&collection);
         let outcome = commands::apply(&mut collection, command, now)?;
         apply_retention(&mut collection, now);
         validate(&collection)?;
+        // A photo that went missing earlier must not block editing its item.
+        for added in commands::referenced_images(&collection).difference(&before) {
+            if self.photo_file(added).is_err() {
+                return Err(StoreError::NoSuchPhoto(added.clone()));
+            }
+        }
         let bytes = serde_json::to_vec_pretty(&collection).expect("collection serializes");
         Ok((self.write_collection(collection, &bytes)?, outcome))
     }
@@ -284,7 +346,7 @@ fn claim(root: &Path) -> Result<File> {
 
 /// Parses and checks a stored collection.
 pub fn parse_collection(bytes: &[u8], path: &Path) -> Result<Collection> {
-    let raw: serde_json::Value =
+    let mut raw: serde_json::Value =
         serde_json::from_slice(bytes).map_err(|source| StoreError::Parse {
             path: path.to_path_buf(),
             source,
@@ -298,6 +360,12 @@ pub fn parse_collection(bytes: &[u8], path: &Path) -> Result<Collection> {
             path: path.to_path_buf(),
             found,
         });
+    }
+    // Up to 3.0.2 this held a switch that did nothing.
+    if let Some(backups) = raw.pointer_mut("/settings/backups") {
+        if let Some(backups) = backups.as_object_mut() {
+            backups.remove("validate_on_import");
+        }
     }
     let collection: Collection =
         serde_json::from_value(raw).map_err(|source| StoreError::Parse {
@@ -343,7 +411,10 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or("file");
-    let staged = parent.join(format!(".{name}.tmp-{}", uuid::Uuid::new_v4().simple()));
+    let staged = parent.join(format!(
+        ".{name}{STAGED_INFIX}{}",
+        uuid::Uuid::new_v4().simple()
+    ));
 
     let result = (|| {
         let mut file = OpenOptions::new()

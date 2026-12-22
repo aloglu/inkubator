@@ -235,7 +235,7 @@ Released 2026-10-09: `v3.0.2` made with `git tag -s` (GitHub: verified); tag run
 
 ## Passkeys only (2026-12-22)
 
-The owner asked for an audit and for the user name and password to go in favor of passkeys: **passkeys are the only way to sign in**, designed from the ground up, with security ahead of convenience. On `main`'s working tree, not released; the version is still `3.0.2`.
+The owner asked for an audit and for the user name and password to go in favor of passkeys: **passkeys are the only way to sign in**, designed from the ground up, with security ahead of convenience. Ships in 3.1.0.
 
 - **Passkeys** (`passkeys.rs`, with `webauthn-rs` 0.6, which is pure Rust; 0.5 needs OpenSSL, which the static Linux and Windows programs avoid). Always with fingerprint, face or PIN. The address comes from the request's `Origin`, already checked against the host, so there is nothing to configure; each passkey remembers the host name it was added at and only works there. Kept in `passkeys.json` (owner-only, not in backups). A session is created in one place only, after a passkey sign-in, and ends when its passkey is removed (except the one removing it).
 - **https or `localhost` only,** as browsers require it for passkeys. At any other address the sign-in page says so and offers nothing. An https address is a step in every server guide (`docs/https-address.md`, before: `remote-access.md`), not an extra.
@@ -281,7 +281,6 @@ Decided against:
   - 2.x copied each ink's swatch photo into the ink's own `image` field; the importer skips those duplicates.
   - 2.x kept a pen's first inking date after a re-ink; the importer uses the later of that date and the logged re-ink.
 - **Docker image:** the server never runs as root. `docker/entrypoint.sh` gives `/data` to `PUID:PGID` (default `1000:1000`, Unraid `99:100`) and drops privileges with `setpriv`; `PUID=0` is refused; `docker run --user` is honored.
-- **Versions:** the crates and `web/package.json` are `3.0.2` (set together; the 2.x version-sync scripts are gone).
+- **Versions:** the crates and `web/package.json` are `3.1.0` (set together; the 2.x version-sync scripts are gone).
 - **Photo encoding:** photos and thumbnails are lossy WebP (quality 82) via the `webp` crate (builds libwebp from source; needs a C compiler in build environments). The `image` crate alone only writes lossless WebP, which made thumbnails larger than photos.
 - **Vite dev proxy:** Vite 8 rewrites `Host` to the target, which tripped the server's same-origin check; `web/vite.config.ts` forwards the original host as `X-Forwarded-Host`. Keep this if the proxy config changes.
-- **Next release:** the guides on `main` describe signing in with passkeys, which 3.0.2 does not have. Merge and release together.

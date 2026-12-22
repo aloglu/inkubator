@@ -1267,7 +1267,7 @@ dependencies = [
 
 [[package]]
 name = "inkubator-core"
-version = "3.0.2"
+version = "3.1.0"
 dependencies = [
  "image",
  "reqwest",
@@ -1287,7 +1287,7 @@ dependencies = [
 
 [[package]]
 name = "inkubator-server"
-version = "3.0.2"
+version = "3.1.0"
 dependencies = [
  "axum",
  "base64 0.22.1",

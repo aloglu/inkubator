@@ -268,12 +268,14 @@ The owner asked for an audit and for the user name and password to go in favor o
 - **Ink color from a swatch photo:** `lib/photo-color.ts` finds the most common color inside the crop that is not paper. The swatch editor shows it beside the old one and saves it with the swatch. Only the base color: a photo does not tell sheen apart reliably. Tried on drawn swatches, not yet on the owner's photos.
 - **Upright pen photos:** the pen editor offers Rotate photo until the photo is adjusted; nothing turns by itself.
 - **Docs:** `test-setup.md`, a second Inkubator beside the real one (the owner's request of 2026-10-07).
-- **CI:** the macOS Intel program is built and started on GitHub's Intel runner (`macos-15-intel`). Takes effect, and is first tried, with the next run.
+- **CI:** the macOS Intel program is built and started on GitHub's Intel runner (`macos-15-intel`).
 
 Decided against:
 - **Unraid `/mnt/cache` path:** the deadlock it would avoid is fixed since 3.0.1, and on a server without a cache pool that path is not on the disks.
 - **Clear old activity:** the retention period in Settings already removes old entries.
 - **Range filters** for price and date: nothing has called for them.
+
+Released 2026-12-23 as 3.1.0: a trial run from the branch (51170764366) and the tag run (51173509332) both passed, the first with the macOS Intel program started on its own kind of machine; `v3.1.0` made with `git tag -s` (GitHub: verified); `3.1.0`, `3` and `latest` published.
 
 ## Follow-ups (do not lose)
 

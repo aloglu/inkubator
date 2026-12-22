@@ -53,7 +53,8 @@ Backups can be up to 1 GB.
 | `images/` | Your photos (`images/.thumbs/` holds smaller copies, made again when needed) |
 | `backups/auto/` | Automatic backups and safety copies made before a restore |
 | `replaced-photos/` | Photos you replaced or removed, if **Keep replaced photos** is on |
-| `password.json` | Only without Docker: your password, stored as a one-way hash |
+| `passkeys.json` | Which passkeys may sign in. It holds nothing secret, and is not part of a backup `.zip`: on a new server, add your passkeys again |
+| `setup-code.json` | The setup code waiting to be used, if any, as a one-way hash |
 
 Where the data folder is:
 

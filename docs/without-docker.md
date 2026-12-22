@@ -37,17 +37,12 @@ program, `inkubator` (`inkubator.exe` on Windows).
 - **Linux:** right-click in the folder and choose **Open in Terminal**, or use
   `cd` to get there.
 
-## Step 3: Set your password (once)
-
-Run:
+## Step 3: Start Inkubator
 
 | System | Command |
 | --- | --- |
-| Windows | `.\inkubator.exe set-password` |
-| macOS, Linux | `./inkubator set-password` |
-
-Type a password (at least 8 characters) and press **Enter**, then type it again.
-Nothing appears while you type; that is normal. Your user name is `admin`.
+| Windows | `.\inkubator.exe` |
+| macOS, Linux | `./inkubator` |
 
 **macOS says the program "cannot be opened" or "is damaged":** macOS is wary
 of programs downloaded from the internet that are not from the App Store. Run
@@ -60,25 +55,22 @@ xattr -d com.apple.quarantine inkubator
 **Windows shows "Windows protected your PC":** click **More info**, then **Run
 anyway**.
 
-## Step 4: Start Inkubator
-
-| System | Command |
-| --- | --- |
-| Windows | `.\inkubator.exe` |
-| macOS, Linux | `./inkubator` |
-
 You should see:
 
 ```text
 Inkubator 3.0.0 is running. Open http://localhost:8080 in your browser.
 Your collection is kept in …
+There is no passkey yet. Add yours with this setup code: 7K2M-QX9D-4HTB
 ```
 
-Open **http://localhost:8080** and sign in. Keep the terminal window open
-while you use Inkubator; press **Ctrl+C** in it to stop.
+Keep the terminal window open while you use Inkubator; press **Ctrl+C** in it
+to stop.
 
-On Windows, the firewall may ask whether Inkubator may use the network. Allow
-it on **private networks** if you want to use Inkubator from your phone at home.
+## Step 4: Sign in
+
+Open **http://localhost:8080** and enter the code from the terminal to add a
+**passkey**. Then sign in with it: your fingerprint, face or screen lock. More
+about this in [Signing in](using-inkubator.md#signing-in).
 
 ## Where your collection is kept
 
@@ -92,7 +84,7 @@ Unless you choose a folder, Inkubator keeps everything in:
 
 To use another folder, add `--data-dir` to every command, for example
 `./inkubator --data-dir ~/Documents/Inkubator` (and the same with
-`set-password`).
+`setup-code`).
 
 ## Options
 
@@ -100,18 +92,16 @@ To use another folder, add `--data-dir` to every command, for example
 | --- | --- | --- |
 | `--data-dir <folder>` | the folder above | Where your collection is kept |
 | `--port <number>` | `8080` | The port in the address (`http://localhost:8080`) |
-| `--host <address>` | `0.0.0.0` | Who may connect: `0.0.0.0` lets other devices at home reach it; `127.0.0.1` allows only this computer |
+| `--host <address>` | `127.0.0.1` | Who may connect: only this computer. `0.0.0.0` is for a proxy on another machine |
 
 `./inkubator --help` lists everything.
 
 ## Using it from your phone
 
-While Inkubator runs, other devices on your home Wi-Fi can open it at your
-computer's address, for example `http://192.168.1.20:8080`. To find the
-address: on Windows run `ipconfig`; on macOS open System Settings → Wi-Fi →
-Details; on Linux run `hostname -I`. Your computer has to be on and Inkubator
-running, which is why a server or NAS is a better long-term home (see the
-[guides](README.md)).
+Your phone needs an `https://` address:
+[Giving Inkubator an https address](https-address.md) shows how, and Tailscale is
+the easiest. Your computer has to be on and Inkubator running, which is why a
+server or NAS is a better long-term home (see the [guides](README.md)).
 
 ## Starting automatically on Linux
 

@@ -1,100 +1,72 @@
-//! Signing in: session cookies for the browser, a limit on failed attempts, and
-//! refusal of cross-site requests that change data.
+//! Signing in, only ever with a passkey; session cookies for the browser; and
+//! refusal of cross-site requests that change data. A setup code lets a browser
+//! add a passkey, not sign in.
 
 use std::collections::HashMap;
-use std::net::{IpAddr, SocketAddr};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use axum::extract::{ConnectInfo, Request, State};
+use axum::extract::{Path, Request, State};
 use axum::http::{header, HeaderMap, Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use base64::Engine;
+use inkubator_core::now;
 use serde::Deserialize;
+use serde_json::{json, Value};
+use webauthn_rs::prelude::{PublicKeyCredential, RegisterPublicKeyCredential, Url};
 
-use crate::config::Credentials;
-use crate::{ApiError, AppState};
+use crate::passkeys::{PasskeyInfo, Site};
+use crate::{blocking, codes, ApiError, ApiResult, AppState};
 
 pub const SESSION_COOKIE: &str = "inkubator_session";
 pub const SESSION_TTL: Duration = Duration::from_secs(7 * 24 * 60 * 60);
-const MAX_FAILURES: u32 = 5;
-const FAILURE_WINDOW: Duration = Duration::from_secs(15 * 60);
 
-#[derive(Default)]
-pub struct Sessions {
-    sessions: Mutex<HashMap<String, Instant>>,
-    failures: Mutex<HashMap<IpAddr, (u32, Instant)>>,
+struct Session {
+    started: Instant,
+    /// The passkey that started it.
+    passkey: String,
 }
 
+#[derive(Default)]
+pub struct Sessions(Mutex<HashMap<String, Session>>);
+
 impl Sessions {
-    fn create(&self) -> String {
+    fn create(&self, passkey: String) -> String {
         let mut bytes = [0u8; 32];
         getrandom::fill(&mut bytes).expect("the system random source works");
         let token = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes);
-        let mut sessions = self.sessions.lock().unwrap();
-        sessions.retain(|_, created| created.elapsed() < SESSION_TTL);
-        sessions.insert(token.clone(), Instant::now());
+        let mut sessions = self.0.lock().unwrap();
+        sessions.retain(|_, session| session.started.elapsed() < SESSION_TTL);
+        sessions.insert(
+            token.clone(),
+            Session {
+                started: Instant::now(),
+                passkey,
+            },
+        );
         token
     }
 
     fn is_valid(&self, token: &str) -> bool {
-        self.sessions
+        self.0
             .lock()
             .unwrap()
             .get(token)
-            .is_some_and(|created| created.elapsed() < SESSION_TTL)
+            .is_some_and(|session| session.started.elapsed() < SESSION_TTL)
     }
 
     fn end(&self, token: &str) {
-        self.sessions.lock().unwrap().remove(token);
+        self.0.lock().unwrap().remove(token);
     }
 
-    /// True while an address has failed too often recently.
-    fn is_locked_out(&self, ip: IpAddr) -> bool {
-        let mut failures = self.failures.lock().unwrap();
-        match failures.get(&ip) {
-            Some((_, since)) if since.elapsed() >= FAILURE_WINDOW => {
-                failures.remove(&ip);
-                false
-            }
-            Some((count, _)) => *count >= MAX_FAILURES,
-            None => false,
-        }
-    }
-
-    fn record_failure(&self, ip: IpAddr) {
-        let mut failures = self.failures.lock().unwrap();
-        let entry = failures.entry(ip).or_insert((0, Instant::now()));
-        entry.0 += 1;
-    }
-
-    fn clear_failures(&self, ip: IpAddr) {
-        self.failures.lock().unwrap().remove(&ip);
-    }
-}
-
-/// Compares secrets without exiting early, so timing doesn't reveal how much matched.
-fn same(a: &str, b: &str) -> bool {
-    let (a, b) = (a.as_bytes(), b.as_bytes());
-    let mut diff = a.len() ^ b.len();
-    for i in 0..a.len().max(b.len()) {
-        diff |= usize::from(a.get(i).copied().unwrap_or(0) ^ b.get(i).copied().unwrap_or(0));
-    }
-    diff == 0
-}
-
-/// Checks a sign-in. A stored password is an argon2 hash, deliberately slow
-/// to check, so callers run this off the async threads.
-fn credentials_ok(credentials: &Credentials, user: &str, password: &str) -> bool {
-    match credentials {
-        Credentials::Given {
-            user: expected_user,
-            password: expected,
-        } => same(user, expected_user) & same(password, expected),
-        Credentials::Stored(stored) => stored.verify(user, password),
-        Credentials::Insecure => true,
+    /// Signs out every device that came in with a passkey, except `keep`.
+    fn end_started_with(&self, passkey: &str, keep: Option<&str>) {
+        self.0
+            .lock()
+            .unwrap()
+            .retain(|token, session| Some(token.as_str()) == keep || session.passkey != passkey);
     }
 }
 
@@ -118,23 +90,19 @@ fn first_value<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
         .filter(|v| !v.is_empty())
 }
 
-/// Whether the browser reached us over https, directly or through a proxy.
-fn uses_https(headers: &HeaderMap) -> bool {
-    first_value(headers, "x-forwarded-proto").is_some_and(|p| p.eq_ignore_ascii_case("https"))
-}
-
-fn session_cookie(token: &str, max_age: u64, secure: bool) -> String {
+/// The session cookie, for https only unless the browser is on `localhost`
+/// (passkeys work nowhere else, and Safari drops `Secure` cookies there).
+fn session_cookie(token: &str, max_age: u64, headers: &HeaderMap) -> String {
     let mut value =
         format!("{SESSION_COOKIE}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age}");
-    if secure {
+    if !first_value(headers, "origin").is_some_and(|origin| origin.starts_with("http://")) {
         value.push_str("; Secure");
     }
     value
 }
 
 pub fn is_authorized(state: &AppState, headers: &HeaderMap) -> bool {
-    state.config.insecure()
-        || cookie(headers, SESSION_COOKIE).is_some_and(|token| state.sessions.is_valid(token))
+    cookie(headers, SESSION_COOKIE).is_some_and(|token| state.sessions.is_valid(token))
 }
 
 /// Requires a signed-in admin.
@@ -192,52 +160,94 @@ pub async fn same_origin_only(request: Request, next: Next) -> Response {
     next.run(request).await
 }
 
-#[derive(Deserialize)]
-pub struct Login {
-    username: String,
-    password: String,
+pub async fn start_passkey_sign_in(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> ApiResult<Response> {
+    let site = Site::from_headers(&headers)?;
+    Ok(Json(state.passkeys.start_sign_in(site)?).into_response())
 }
 
-pub async fn login(
+#[derive(Deserialize)]
+pub struct SignInAnswer {
+    ceremony: String,
+    credential: PublicKeyCredential,
+}
+
+pub async fn finish_passkey_sign_in(
     State(state): State<AppState>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
-    Json(login): Json<Login>,
-) -> Response {
-    let ip = peer.ip();
-    if state.sessions.is_locked_out(ip) {
-        return ApiError::new(
-            StatusCode::TOO_MANY_REQUESTS,
-            "too_many_attempts",
-            "Too many failed sign-ins. Try again in 15 minutes.",
-        )
-        .into_response();
-    }
-    let credentials = state.config.credentials.clone();
-    let ok = tokio::task::spawn_blocking(move || {
-        credentials_ok(&credentials, &login.username, &login.password)
-    })
-    .await
-    .unwrap_or(false);
-    if !ok {
-        state.sessions.record_failure(ip);
-        return ApiError::new(
-            StatusCode::UNAUTHORIZED,
-            "bad_credentials",
-            "Wrong username or password.",
-        )
-        .into_response();
-    }
-    state.sessions.clear_failures(ip);
-    let token = state.sessions.create();
-    (
+    Json(answer): Json<SignInAnswer>,
+) -> ApiResult<Response> {
+    let passkeys = state.passkeys.clone();
+    let used =
+        blocking(move || passkeys.finish_sign_in(&answer.ceremony, &answer.credential, now()))
+            .await?;
+    let token = state.sessions.create(used);
+    Ok((
         [(
             header::SET_COOKIE,
-            session_cookie(&token, SESSION_TTL.as_secs(), uses_https(&headers)),
+            session_cookie(&token, SESSION_TTL.as_secs(), &headers),
         )],
-        Json(serde_json::json!({ "signed_in": true })),
+        Json(json!({ "signed_in": true })),
     )
-        .into_response()
+        .into_response())
+}
+
+fn bad_code() -> ApiError {
+    ApiError::new(
+        StatusCode::UNAUTHORIZED,
+        "bad_code",
+        "That setup code is wrong, already used or too old.",
+    )
+}
+
+#[derive(Deserialize)]
+pub struct SetupStart {
+    code: String,
+}
+
+/// Lets a browser with a setup code add a passkey.
+pub async fn start_setup(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(request): Json<SetupStart>,
+) -> ApiResult<Response> {
+    let site = Site::from_headers(&headers)?;
+    let data_dir = state.config.data_dir.clone();
+    let good = blocking(move || {
+        codes::is_valid(&data_dir, &request.code, now()).map_err(ApiError::internal)
+    })
+    .await?;
+    if !good {
+        return Err(bad_code());
+    }
+    Ok(Json(state.passkeys.start_registration(site)?).into_response())
+}
+
+#[derive(Deserialize)]
+pub struct SetupAnswer {
+    code: String,
+    #[serde(flatten)]
+    new: NewPasskey,
+}
+
+/// Uses up the code and stores the passkey. The owner then signs in with it.
+pub async fn finish_setup(
+    State(state): State<AppState>,
+    Json(SetupAnswer { code, new }): Json<SetupAnswer>,
+) -> ApiResult<Json<PasskeyInfo>> {
+    let data_dir = state.config.data_dir.clone();
+    blocking(move || {
+        if !codes::redeem(&data_dir, &code, now()).map_err(ApiError::internal)? {
+            return Err(bad_code());
+        }
+        state
+            .passkeys
+            .finish_registration(&new.ceremony, &new.credential, &new.name, now())
+    })
+    .await
+    .map(Json)
 }
 
 pub async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Response {
@@ -245,29 +255,68 @@ pub async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Respon
         state.sessions.end(token);
     }
     (
-        [(
-            header::SET_COOKIE,
-            session_cookie("", 0, uses_https(&headers)),
-        )],
-        Json(serde_json::json!({ "signed_in": false })),
+        [(header::SET_COOKIE, session_cookie("", 0, &headers))],
+        Json(json!({ "signed_in": false })),
     )
         .into_response()
 }
 
-pub async fn session(State(state): State<AppState>, headers: HeaderMap) -> Json<serde_json::Value> {
-    Json(serde_json::json!({ "signed_in": is_authorized(&state, &headers) }))
+/// Whether this browser is signed in, and whether a passkey exists for the
+/// address it is on.
+pub async fn session(State(state): State<AppState>, headers: HeaderMap) -> Json<Value> {
+    let has_passkey = first_value(&headers, "x-forwarded-host")
+        .or_else(|| first_value(&headers, "host"))
+        .and_then(|host| Url::parse(&format!("http://{host}")).ok())
+        .and_then(|url| url.domain().map(|host| state.passkeys.has_for(host)))
+        .unwrap_or(false);
+    Json(json!({
+        "signed_in": is_authorized(&state, &headers),
+        "has_passkey": has_passkey,
+    }))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::same;
+// ---------- for the signed-in owner ----------
 
-    #[test]
-    fn secret_comparison() {
-        assert!(same("hunter2", "hunter2"));
-        assert!(!same("hunter2", "hunter3"));
-        assert!(!same("hunter2", "hunter22"));
-        assert!(!same("", "x"));
-        assert!(same("", ""));
-    }
+pub async fn list_passkeys(State(state): State<AppState>) -> Json<Vec<PasskeyInfo>> {
+    Json(state.passkeys.list())
+}
+
+pub async fn start_adding_passkey(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> ApiResult<Response> {
+    let site = Site::from_headers(&headers)?;
+    Ok(Json(state.passkeys.start_registration(site)?).into_response())
+}
+
+#[derive(Deserialize)]
+pub struct NewPasskey {
+    ceremony: String,
+    credential: RegisterPublicKeyCredential,
+    name: String,
+}
+
+pub async fn finish_adding_passkey(
+    State(state): State<AppState>,
+    Json(new): Json<NewPasskey>,
+) -> ApiResult<Json<PasskeyInfo>> {
+    let passkeys = state.passkeys.clone();
+    blocking(move || passkeys.finish_registration(&new.ceremony, &new.credential, &new.name, now()))
+        .await
+        .map(Json)
+}
+
+/// Removes a passkey and signs out the other devices that used it.
+pub async fn remove_passkey(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Vec<PasskeyInfo>>> {
+    let passkeys = state.passkeys.clone();
+    let removed = id.clone();
+    blocking(move || passkeys.remove(&removed)).await?;
+    state
+        .sessions
+        .end_started_with(&id, cookie(&headers, SESSION_COOKIE));
+    Ok(Json(state.passkeys.list()))
 }

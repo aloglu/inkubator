@@ -49,8 +49,7 @@ Run the server on a scratch data folder, and the web interface with live
 reloading:
 
 ```bash
-INKUBATOR_DATA_DIR=/tmp/inkubator-dev INKUBATOR_ADMIN_PASSWORD=dev PORT=18080 \
-  cargo run -p inkubator-server
+INKUBATOR_DATA_DIR=/tmp/inkubator-dev PORT=18080 cargo run -p inkubator-server
 ```
 
 ```bash

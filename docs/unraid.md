@@ -47,12 +47,10 @@ interface. No terminal is needed.
    Everything Inkubator keeps (your collection, photos and automatic backups)
    lives in this folder, so it survives updates.
 
-6. Add four **Variables**:
+6. Add two **Variables**:
 
    | Name | Key | Value |
    | --- | --- | --- |
-   | Password | `INKUBATOR_ADMIN_PASSWORD` | A long password of your own |
-   | User name | `INKUBATOR_ADMIN_USER` | `admin`, or a name you like |
    | User ID | `PUID` | `99` |
    | Group ID | `PGID` | `100` |
 
@@ -62,18 +60,30 @@ interface. No terminal is needed.
 7. Click **Apply**. Unraid downloads Inkubator and starts it. Turn on
    **Autostart** for the container so it starts with the array.
 
-## Open Inkubator
+## Give it an https address
 
-Click the Inkubator icon on the Docker tab and choose **WebUI**, or open
-`http://YOUR-SERVER:8080` in your browser (with your server's address or name,
-for example `http://tower.local:8080`). Sign in with the user name and password
-you set.
+You sign in with a passkey, and browsers allow passkeys only at an `https://`
+address. [Giving Inkubator an https address](https-address.md) shows how;
+Tailscale is the easiest, and has an Unraid plugin under **Apps**.
+
+Then edit the container and put that address in **WebUI**, so the icon opens it.
+
+## Add your passkey
+
+Open the https address. Inkubator asks for a setup code: on the Docker tab,
+click the Inkubator icon and choose **Logs**. The line "There is no passkey yet"
+ends with the code.
+
+Enter it to add a **passkey**, then sign in with it: your fingerprint, face or
+screen lock.
+
+If you lose your passkey, choose **Console** from the same menu and run
+`inkubator setup-code` for a new code. More in
+[Signing in](using-inkubator.md#signing-in).
 
 The Docker tab shows the container as **healthy** once it is ready; Inkubator
-checks itself every 30 seconds.
-
-From your phone, open the same address while on your home Wi-Fi. See
-[Using Inkubator](using-inkubator.md) for installing it as an app.
+checks itself every 30 seconds. See [Using Inkubator](using-inkubator.md) for
+installing it as an app.
 
 ## Updating
 
@@ -92,9 +102,8 @@ Inkubator's folder.
 
 ## Safety
 
-The port is reachable from your home network, which is what makes phone access
-work. Do not forward it on your router; to reach Inkubator from outside, see
-[Remote access](remote-access.md). Keep **Privileged** off and do not give the
+The port is reachable from your home network, but nobody can sign in there, only
+at your https address. Do not forward it on your router. Keep **Privileged** off and do not give the
 container other folders.
 
 ## Problems
@@ -102,8 +111,7 @@ container other folders.
 - **"denied" while downloading:** Unraid may have old saved credentials for
   GitHub's registry. Open the Unraid terminal, run `docker logout ghcr.io`,
   then click **Apply** again.
-- **The container stops right away:** open its **Logs**. The most common cause
-  is a missing `INKUBATOR_ADMIN_PASSWORD` variable.
+- **The container stops right away:** open its **Logs**, which say why.
 - **The page does not open:** check that the host port is free and points to
   container port `8080`.
 

@@ -16,6 +16,21 @@ the [releases page](https://github.com/aloglu/inkubator/releases).
 
 Then follow the steps for your setup below.
 
+## Updating from 3.0.2 or earlier: passwords are gone
+
+Newer versions sign you in with a passkey (your fingerprint, face or screen
+lock) and nothing else. That works only at an `https://` address, or on
+`localhost`: if you open Inkubator at an address like `http://192.168.1.20:8080`,
+first [give it an https address](https-address.md).
+
+After the update, open that address and add a passkey with the setup code from
+Inkubator's log: see [Signing in](using-inkubator.md#signing-in). Your collection
+is not affected.
+
+You can remove `INKUBATOR_ADMIN_USER` and `INKUBATOR_ADMIN_PASSWORD` from your
+setup, and `password.json` from the data folder if it is there. Inkubator
+ignores them.
+
 ## Docker Compose (also Raspberry Pi)
 
 In the folder with `compose.yml`:
@@ -57,7 +72,7 @@ kept:
 
 1. On the Docker tab, click Inkubator's icon → **Stop**, then **Remove**.
 2. Add it again with **Add Container**, as in the [Unraid guide](unraid.md),
-   with the same appdata folder and password.
+   with the same appdata folder.
 
 From then on, updates appear on the Docker tab.
 

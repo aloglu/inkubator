@@ -9,12 +9,10 @@ First, look at what Inkubator says. It explains most problems in plain words.
 
 ## Inkubator does not start
 
-**"No password is set, so Inkubator will not start."**
-Docker: add `INKUBATOR_ADMIN_PASSWORD` (in `.env`, or as a variable on
-Unraid/Synology). Without Docker: run `inkubator set-password` once.
-
-**"…is still the placeholder from the example."**
-Choose your own password instead of `change-this-password`.
+**"…passkeys.json is damaged"**
+Remove that file from the data folder and start Inkubator again. Your
+collection is not affected; add your passkeys again with the setup code it
+shows.
 
 **"Could not listen on 0.0.0.0:8080" / "port is already allocated"**
 Another program uses port 8080. Docker: set another host port
@@ -37,37 +35,41 @@ same folder) and start again. The same message from `import-v2` means
 Inkubator is running: stop it, run the import, then start it.
 
 **macOS: "cannot be opened" / "is damaged"**
-See [Without Docker, step 3](without-docker.md#step-3-set-your-password-once).
+See [Without Docker, step 3](without-docker.md#step-3-start-inkubator).
 
 ## The page does not open
 
 - **On the same computer:** check that Inkubator is running and that you use
   the right port (`http://localhost:8080`).
-- **From your phone or another computer:**
-  - Both must be on the same home network (not on mobile data, not on a guest
-    Wi-Fi).
-  - Docker Compose: `.env` needs `INKUBATOR_BIND_ADDRESS=0.0.0.0` (then
-    `docker compose up -d`).
-  - Without Docker: do not use `--host 127.0.0.1`. On Windows, allow Inkubator
-    through the firewall on private networks.
-  - Use the computer's home-network address (like `192.168.1.20`), not
-    `localhost`.
+- **From your phone or another computer:** use Inkubator's `https://` address,
+  not `localhost`. See [Giving Inkubator an https address](https-address.md).
+  With Tailscale, it must be on, on both devices.
 - **Docker shows the container as "unhealthy":** Inkubator did not answer its
   own check. Look at the logs, then restart it.
 
 ## Signing in
 
-**"Wrong username or password."**
-The user name is `admin` unless you set another (`INKUBATOR_ADMIN_USER`, or
-`--user` with `set-password`). Passwords are case-sensitive.
+**"You can't sign in at this address."**
+You sign in with a passkey, and browsers allow those only at `https://`
+addresses with a name, and on `localhost`; not at addresses such as
+`http://192.168.1.20:8080` or `http://127.0.0.1:8080`. See
+[Giving Inkubator an https address](https-address.md).
 
-**"Too many failed sign-ins. Try again in 15 minutes."**
-After 5 wrong passwords, that device is refused for 15 minutes. Wait, or
-restart Inkubator.
-
-**Forgot the password:** set a new one (see
-[Changing your password](using-inkubator.md#changing-your-password)). Your
+**Inkubator asks for a setup code, and I have none, or I lost my passkey.**
+See [Getting a setup code](using-inkubator.md#getting-a-setup-code). Your
 collection is not affected.
+
+**"That setup code is wrong, already used or too old."**
+A code works once, for 15 minutes, and only the newest one works. Get a new
+one.
+
+**It asks for a setup code although I have a passkey.**
+A passkey works only at the address it was added at. `http://localhost:8080`
+and `https://pens.example.com` each need their own.
+
+**My user name and password no longer work.**
+Inkubator no longer has passwords. See
+[Updating from 3.0.2 or earlier](updating.md#updating-from-302-or-earlier-passwords-are-gone).
 
 **"Requests from other sites are not allowed."**
 Your browser is on a different address than the one Inkubator receives, which
@@ -81,7 +83,6 @@ Visitors**. See [Using Inkubator](using-inkubator.md#letting-visitors-see-your-c
 
 ## "Install app" is missing on my phone
 
-Browsers offer a real install only for `https://` addresses (and `localhost`).
 See [Installing it as an app](using-inkubator.md#installing-it-as-an-app).
 
 ## Photos
@@ -96,5 +97,5 @@ The server running Inkubator needs internet access for these. Links must be
 ## Still stuck?
 
 Open an issue on [GitHub](https://github.com/aloglu/inkubator/issues) with what
-you did, what you expected, and the messages from the logs. Leave out your
-password.
+you did, what you expected, and the messages from the logs. Leave out any
+setup code.

@@ -1,34 +1,39 @@
-use std::io::Cursor;
-use std::net::SocketAddr;
+mod authenticator;
 
+use std::io::Cursor;
+
+use authenticator::Authenticator;
 use axum::body::Body;
-use axum::extract::connect_info::MockConnectInfo;
 use axum::http::{header, Request, StatusCode};
 use axum::Router;
 use http_body_util::BodyExt;
-use inkubator_server::{router, AppState, Config};
+use inkubator_server::{codes, router, AppState, Config};
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
-const PASSWORD: &str = "correct horse";
+const HOST: &str = "inkubator.local";
+/// Browsers only allow passkeys here, not at `http://inkubator.local`. The server
+/// sees plain http from a proxy that does not say so, such as `tailscale serve`.
+const SITE: &str = "https://inkubator.local";
 
 struct Server {
     app: Router,
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
 }
 
 fn server() -> Server {
-    let dir = tempfile::tempdir().unwrap();
+    server_in(tempfile::tempdir().unwrap())
+}
+
+fn server_in(dir: tempfile::TempDir) -> Server {
     let config = Config::from_lookup(|key| match key {
         "INKUBATOR_DATA_DIR" => Some(dir.path().display().to_string()),
         "INKUBATOR_WEB_DIR" => Some(dir.path().join("web").display().to_string()),
-        "INKUBATOR_ADMIN_PASSWORD" => Some(PASSWORD.into()),
         _ => None,
     })
     .unwrap();
-    let app = router(AppState::new(config).unwrap())
-        .layer(MockConnectInfo(SocketAddr::from(([203, 0, 113, 9], 4000))));
-    Server { app, _dir: dir }
+    let app = router(AppState::new(config).unwrap());
+    Server { app, dir }
 }
 
 struct Reply {
@@ -62,19 +67,91 @@ impl Server {
         }
     }
 
+    /// Signs in the way a new owner does: a setup code, a passkey, a sign-in.
     async fn login(&self) -> String {
+        self.login_with(&mut Authenticator::new()).await
+    }
+
+    async fn login_with(&self, device: &mut Authenticator) -> String {
+        let code = codes::create(self.dir.path(), None).unwrap();
+        let added = self.set_up(&code, device).await;
+        assert_eq!(added.status, StatusCode::OK, "{:?}", added.json());
+        self.sign_in(device).await
+    }
+
+    async fn start_setup(&self, site: &str, code: &str) -> Reply {
+        self.post_from(site, "/auth/setup/start", None, json!({ "code": code }))
+            .await
+    }
+
+    /// Adds a passkey with a setup code.
+    async fn set_up(&self, code: &str, device: &mut Authenticator) -> Reply {
+        let start = self.start_setup(SITE, code).await;
+        if start.status != StatusCode::OK {
+            return start;
+        }
+        self.finish_setup(code, &start.json(), device).await
+    }
+
+    async fn finish_setup(&self, code: &str, prompt: &Value, device: &mut Authenticator) -> Reply {
+        let mut answer = new_passkey(prompt, device);
+        answer["code"] = json!(code);
+        self.post_from(SITE, "/auth/setup/finish", None, answer)
+            .await
+    }
+
+    async fn sign_in(&self, device: &mut Authenticator) -> String {
+        let prompt = self.passkey_prompt().await;
         let reply = self
-            .send(json_request(
-                "POST",
-                "/auth/login",
-                None,
-                json!({ "username": "admin", "password": PASSWORD }),
-            ))
+            .answer(&prompt, device.sign(&prompt["options"], SITE))
             .await;
-        assert_eq!(reply.status, StatusCode::OK);
-        let cookie = reply.headers[header::SET_COOKIE].to_str().unwrap();
-        assert!(cookie.contains("HttpOnly") && cookie.contains("SameSite=Lax"));
-        cookie.split(';').next().unwrap().to_string()
+        assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.json());
+        session_of(&reply)
+    }
+
+    async fn is_signed_in(&self, cookie: &str) -> bool {
+        self.send(get("/api/collection", Some(cookie))).await.status == StatusCode::OK
+    }
+
+    async fn post_from(&self, site: &str, uri: &str, cookie: Option<&str>, body: Value) -> Reply {
+        let mut builder = Request::post(uri)
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::HOST, site.split_once("://").unwrap().1)
+            .header(header::ORIGIN, site);
+        if let Some(cookie) = cookie {
+            builder = builder.header(header::COOKIE, cookie);
+        }
+        self.send(builder.body(Body::from(body.to_string())).unwrap())
+            .await
+    }
+
+    async fn add_passkey(&self, cookie: &str, device: &mut Authenticator) -> Reply {
+        let start = self
+            .post_from(SITE, "/api/passkeys/start", Some(cookie), json!({}))
+            .await;
+        assert_eq!(start.status, StatusCode::OK, "{:?}", start.json());
+        let answer = new_passkey(&start.json(), device);
+        self.post_from(SITE, "/api/passkeys/finish", Some(cookie), answer)
+            .await
+    }
+
+    /// Starts a passkey sign-in and returns the prompt for the device.
+    async fn passkey_prompt(&self) -> Value {
+        let start = self
+            .post_from(SITE, "/auth/passkey/start", None, json!({}))
+            .await;
+        assert_eq!(start.status, StatusCode::OK, "{:?}", start.json());
+        start.json()
+    }
+
+    async fn answer(&self, prompt: &Value, credential: Value) -> Reply {
+        self.post_from(
+            SITE,
+            "/auth/passkey/finish",
+            None,
+            json!({ "ceremony": prompt["ceremony"], "credential": credential }),
+        )
+        .await
     }
 
     async fn collection(&self, cookie: &str) -> Value {
@@ -93,6 +170,23 @@ impl Server {
     }
 }
 
+/// What a browser sends back once the device made a passkey.
+fn new_passkey(prompt: &Value, device: &mut Authenticator) -> Value {
+    json!({
+        "ceremony": prompt["ceremony"],
+        "credential": device.create(&prompt["options"], SITE),
+        "name": "Phone",
+    })
+}
+
+fn session_of(reply: &Reply) -> String {
+    let cookie = reply.headers[header::SET_COOKIE].to_str().unwrap();
+    for part in ["HttpOnly", "SameSite=Lax", "Secure"] {
+        assert!(cookie.contains(part), "{cookie}");
+    }
+    cookie.split(';').next().unwrap().to_string()
+}
+
 fn get(uri: &str, cookie: Option<&str>) -> Request<Body> {
     let mut builder = Request::get(uri);
     if let Some(cookie) = cookie {
@@ -106,7 +200,7 @@ fn json_request(method: &str, uri: &str, cookie: Option<&str>, body: Value) -> R
         .method(method)
         .uri(uri)
         .header(header::CONTENT_TYPE, "application/json")
-        .header(header::HOST, "inkubator.local")
+        .header(header::HOST, HOST)
         .header(header::ORIGIN, "http://inkubator.local");
     if let Some(cookie) = cookie {
         builder = builder.header(header::COOKIE, cookie);
@@ -117,7 +211,7 @@ fn json_request(method: &str, uri: &str, cookie: Option<&str>, body: Value) -> R
 fn bytes_request(uri: &str, cookie: &str, bytes: Vec<u8>) -> Request<Body> {
     Request::post(uri)
         .header(header::COOKIE, cookie)
-        .header(header::HOST, "inkubator.local")
+        .header(header::HOST, HOST)
         .body(Body::from(bytes))
         .unwrap()
 }
@@ -189,32 +283,206 @@ async fn admin_endpoints_need_a_sign_in() {
 }
 
 #[tokio::test]
-async fn repeated_wrong_passwords_lock_the_address_out() {
+async fn a_setup_code_adds_one_passkey_and_signs_nobody_in() {
     let s = server();
-    for _ in 0..5 {
+    let code = codes::create(s.dir.path(), None).unwrap();
+    let wrong = s.start_setup(SITE, "0000-0000-0000").await;
+    assert_eq!(wrong.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(wrong.json()["code"], "bad_code");
+
+    // Both prompts are open before the code is used.
+    let first = s.start_setup(SITE, &code).await.json();
+    let second = s.start_setup(SITE, &code).await.json();
+    let mut phone = Authenticator::new();
+    let guessed = s.finish_setup("0000-0000-0000", &first, &mut phone).await;
+    assert_eq!(guessed.json()["code"], "bad_code", "checked at the end too");
+    let added = s.finish_setup(&code, &first, &mut phone).await;
+    assert_eq!(added.status, StatusCode::OK, "{:?}", added.json());
+    assert!(!added.headers.contains_key(header::SET_COOKIE));
+
+    let mut another = Authenticator::new();
+    let late = s.finish_setup(&code, &second, &mut another).await;
+    assert_eq!(late.json()["code"], "bad_code", "used up");
+    let again = s.set_up(&code, &mut another).await;
+    assert_eq!(again.json()["code"], "bad_code");
+
+    let cookie = s.sign_in(&mut phone).await;
+    assert!(s.is_signed_in(&cookie).await);
+    let listed = s.send(get("/api/passkeys", Some(&cookie))).await.json();
+    assert_eq!(listed.as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn nothing_but_a_passkey_signs_in() {
+    let s = server();
+    let code = codes::create(s.dir.path(), None).unwrap();
+    for uri in ["/auth/code", "/auth/login"] {
         let reply = s
-            .send(json_request(
-                "POST",
-                "/auth/login",
+            .post_from(
+                SITE,
+                uri,
                 None,
-                json!({ "username": "admin", "password": "nope" }),
-            ))
+                json!({ "code": code, "username": "admin", "password": code }),
+            )
             .await;
-        assert_eq!(reply.status, StatusCode::UNAUTHORIZED);
+        assert!(!reply.status.is_success(), "{uri}: {}", reply.status);
+        assert!(!reply.headers.contains_key(header::SET_COOKIE));
     }
-    let reply = s
-        .send(json_request(
-            "POST",
-            "/auth/login",
-            None,
-            json!({ "username": "admin", "password": PASSWORD }),
-        ))
-        .await;
+    // Over plain http, not even a good code gets anywhere.
+    for site in ["http://192.168.1.20:8080", "http://inkubator.local"] {
+        let reply = s.start_setup(site, &code).await;
+        assert_eq!(reply.json()["code"], "passkeys_unavailable", "{site}");
+    }
+}
+
+#[tokio::test]
+async fn a_passkey_signs_in_until_it_is_removed() {
+    let s = server();
+    let mut laptop = Authenticator::new();
+    let first = s.login_with(&mut laptop).await;
+    let mut phone = Authenticator::new();
+    let added = s.add_passkey(&first, &mut phone).await;
+    assert_eq!(added.status, StatusCode::OK, "{:?}", added.json());
+    let id = added.json()["id"].as_str().unwrap().to_string();
+
+    let session = s.send(get("/auth/session", None)).await;
+    assert_eq!(session.json()["has_passkey"], false, "no Host header");
+    let here = Request::get("/auth/session")
+        .header(header::HOST, HOST)
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(s.send(here).await.json()["has_passkey"], true);
+
+    let prompt = s.passkey_prompt().await;
+    let answer = phone.sign(&prompt["options"], SITE);
+    let reply = s.answer(&prompt, answer.clone()).await;
+    assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.json());
+    let on_phone = session_of(&reply);
+    assert!(s.is_signed_in(&on_phone).await);
     assert_eq!(
-        reply.status,
-        StatusCode::TOO_MANY_REQUESTS,
-        "even the right password waits"
+        s.answer(&prompt, answer).await.json()["code"],
+        "passkey_expired",
+        "an answer works once"
     );
+    let listed = s.send(get("/api/passkeys", Some(&first))).await.json();
+    assert_eq!(listed[1]["name"], "Phone");
+    assert_eq!(listed[1]["site"], HOST);
+    assert!(listed[1]["last_used_at"].is_i64());
+    assert!(
+        listed[1].get("passkey").is_none(),
+        "keys stay on the server"
+    );
+
+    // Removing it signs out the device that used it, not the others.
+    let remove = || {
+        json_request(
+            "DELETE",
+            &format!("/api/passkeys/{id}"),
+            Some(&first),
+            json!({}),
+        )
+    };
+    let left = s.send(remove()).await.json();
+    assert_eq!(left.as_array().unwrap().len(), 1);
+    assert_eq!(s.send(remove()).await.status, StatusCode::NOT_FOUND);
+    assert!(!s.is_signed_in(&on_phone).await);
+    assert!(s.is_signed_in(&first).await);
+    let prompt = s.passkey_prompt().await;
+    let removed = phone.sign(&prompt["options"], SITE);
+    assert_eq!(
+        s.answer(&prompt, removed).await.status,
+        StatusCode::UNAUTHORIZED
+    );
+}
+
+#[tokio::test]
+async fn passkeys_outlive_a_restart() {
+    let s = server();
+    let mut phone = Authenticator::new();
+    let before = s.login_with(&mut phone).await;
+
+    let Server { app, dir } = s;
+    drop(app);
+    let s = server_in(dir);
+    assert!(!s.is_signed_in(&before).await);
+    let cookie = s.sign_in(&mut phone).await;
+    assert!(s.is_signed_in(&cookie).await);
+}
+
+#[tokio::test]
+async fn wrong_passkey_answers_are_refused() {
+    let s = server();
+    let mut phone = Authenticator::new();
+    s.login_with(&mut phone).await;
+
+    let prompt = s.passkey_prompt().await;
+    let mut stranger = phone.with_another_key();
+    let forged = stranger.sign(&prompt["options"], SITE);
+    assert_eq!(
+        s.answer(&prompt, forged).await.status,
+        StatusCode::UNAUTHORIZED,
+        "signed with another key"
+    );
+
+    let prompt = s.passkey_prompt().await;
+    let phished = phone.sign(&prompt["options"], "https://evil.example");
+    assert_eq!(
+        s.answer(&prompt, phished).await.status,
+        StatusCode::UNAUTHORIZED,
+        "made on another site"
+    );
+
+    let old = s.passkey_prompt().await;
+    let new = s.passkey_prompt().await;
+    let replayed = phone.sign(&old["options"], SITE);
+    assert_eq!(
+        s.answer(&new, replayed).await.status,
+        StatusCode::UNAUTHORIZED,
+        "an answer to another prompt"
+    );
+
+    let prompt = s.passkey_prompt().await;
+    phone.verifies_user = false;
+    let unverified = phone.sign(&prompt["options"], SITE);
+    assert_eq!(
+        s.answer(&prompt, unverified).await.status,
+        StatusCode::UNAUTHORIZED,
+        "no fingerprint, face or PIN"
+    );
+}
+
+#[tokio::test]
+async fn passkeys_belong_to_one_address_and_need_a_sign_in_to_add() {
+    let s = server();
+    s.login().await;
+
+    let elsewhere = s
+        .post_from(
+            "https://pens.example.com",
+            "/auth/passkey/start",
+            None,
+            json!({}),
+        )
+        .await;
+    assert_eq!(elsewhere.json()["code"], "no_passkey");
+    let plain = s
+        .post_from(
+            "http://192.168.1.20:8080",
+            "/auth/passkey/start",
+            None,
+            json!({}),
+        )
+        .await;
+    assert_eq!(plain.json()["code"], "passkeys_unavailable");
+    for (method, uri) in [
+        ("GET", "/api/passkeys"),
+        ("POST", "/api/passkeys/start"),
+        ("POST", "/api/passkeys/finish"),
+        ("DELETE", "/api/passkeys/x"),
+    ] {
+        let reply = s.send(json_request(method, uri, None, json!({}))).await;
+        assert_eq!(reply.status, StatusCode::UNAUTHORIZED, "{method} {uri}");
+    }
 }
 
 #[tokio::test]
@@ -223,7 +491,7 @@ async fn cross_site_changes_are_refused() {
     let cookie = s.login().await;
     let request = Request::post("/api/commands")
         .header(header::COOKIE, &cookie)
-        .header(header::HOST, "inkubator.local")
+        .header(header::HOST, HOST)
         .header(header::ORIGIN, "https://evil.example")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from("{}"))
@@ -240,28 +508,11 @@ async fn cross_site_changes_are_refused() {
     // Another site with the same host name on a different port is still another site.
     let request = Request::post("/auth/logout")
         .header(header::COOKIE, &cookie)
-        .header(header::HOST, "inkubator.local")
+        .header(header::HOST, HOST)
         .header(header::ORIGIN, "http://inkubator.local:9999")
         .body(Body::empty())
         .unwrap();
     assert_eq!(s.send(request).await.status, StatusCode::FORBIDDEN);
-}
-
-#[tokio::test]
-async fn signing_in_works_behind_an_https_proxy() {
-    // Such as `tailscale serve`: the browser is on https, the proxy forwards
-    // plain http with the original host and no X-Forwarded-Proto.
-    let s = server();
-    let request = Request::post("/auth/login")
-        .header(header::HOST, "box.tailnet.ts.net")
-        .header(header::ORIGIN, "https://box.tailnet.ts.net")
-        .header("sec-fetch-site", "same-origin")
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(
-            json!({ "username": "admin", "password": PASSWORD }).to_string(),
-        ))
-        .unwrap();
-    assert_eq!(s.send(request).await.status, StatusCode::OK);
 }
 
 #[tokio::test]

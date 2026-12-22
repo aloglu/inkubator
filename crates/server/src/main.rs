@@ -9,15 +9,14 @@ use std::time::Duration;
 
 use inkubator_core::{import_v2, now, Store};
 use inkubator_server::config::{default_data_dir, Config};
-use inkubator_server::password::{self, Stored};
-use inkubator_server::{router, run_backup_schedule, AppState, VERSION};
+use inkubator_server::{codes, router, run_backup_schedule, AppState, VERSION};
 
 const HELP: &str = "\
 Inkubator — your fountain pens, inks and swatches, in your browser.
 
 Usage:
   inkubator [options]                     Start Inkubator
-  inkubator set-password [options]        Set or change the sign-in password
+  inkubator setup-code [options]          Make a one-time code for adding a passkey
   inkubator import-v2 <folder> [options]  Bring in a collection from Inkubator 2.x
   inkubator healthcheck [options]         Exit 0 if Inkubator answers (for Docker)
   inkubator --version | --help
@@ -26,11 +25,10 @@ Options:
   --data-dir <folder>  Where your collection is kept
                        (default: INKUBATOR_DATA_DIR, else your system's data folder)
   --port <number>      Port to listen on (default: PORT, else 8080)
-  --host <address>     Address to listen on (default: INKUBATOR_HOST, else all, 0.0.0.0)
-  --user <name>        With set-password: the user name (default: admin)
+  --host <address>     Address to listen on (default: INKUBATOR_HOST, else this computer only, 127.0.0.1)
 
-A password given in INKUBATOR_ADMIN_PASSWORD takes the place of one set with
-set-password. See the documentation for Docker and other setups.
+You sign in with a passkey, at an https:// address or on localhost. The first
+one, or a new one if you lose yours, is added with a setup code.
 ";
 
 fn main() -> ExitCode {
@@ -50,7 +48,7 @@ fn main() -> ExitCode {
             println!("Inkubator {VERSION}");
             ExitCode::SUCCESS
         }
-        "set-password" => set_password(&args),
+        "setup-code" => setup_code(&args),
         "import-v2" => import(&args),
         "healthcheck" => healthcheck(&args),
         _ => serve(&args),
@@ -86,8 +84,7 @@ impl Args {
                 "--data-dir" => "INKUBATOR_DATA_DIR",
                 "--port" => "PORT",
                 "--host" => "INKUBATOR_HOST",
-                "--user" => "INKUBATOR_ADMIN_USER",
-                "serve" | "set-password" | "import-v2" | "healthcheck" if !chosen => {
+                "serve" | "setup-code" | "import-v2" | "healthcheck" if !chosen => {
                     command = arg;
                     chosen = true;
                     continue;
@@ -133,9 +130,6 @@ fn serve(args: &Args) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    if config.insecure() {
-        eprintln!("WARNING: running without a password (INKUBATOR_ALLOW_INSECURE=1). Do not expose this server.");
-    }
     let runtime = match tokio::runtime::Runtime::new() {
         Ok(runtime) => runtime,
         Err(error) => {
@@ -159,6 +153,17 @@ async fn run(config: Config) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    let first_code = if state.passkeys.is_empty() {
+        match codes::create(&data_dir, None) {
+            Ok(code) => Some(code),
+            Err(message) => {
+                eprintln!("{message}");
+                return ExitCode::FAILURE;
+            }
+        }
+    } else {
+        None
+    };
     tokio::spawn(run_backup_schedule(state.store.clone()));
 
     let listener = match tokio::net::TcpListener::bind(address).await {
@@ -169,16 +174,19 @@ async fn run(config: Config) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let shown = if address.ip().is_unspecified() {
+    // Passkeys work on `localhost`, not on 127.0.0.1.
+    let shown = if address.ip().is_unspecified() || address.ip().is_loopback() {
         format!("http://localhost:{}", address.port())
     } else {
         format!("http://{address}")
     };
     println!("Inkubator {VERSION} is running. Open {shown} in your browser.");
     println!("Your collection is kept in {}", data_dir.display());
+    if let Some(code) = first_code {
+        println!("There is no passkey yet. Add yours with this setup code: {code}");
+    }
 
-    let app = router(state).into_make_service_with_connect_info::<SocketAddr>();
-    if let Err(error) = axum::serve(listener, app)
+    if let Err(error) = axum::serve(listener, router(state))
         .with_graceful_shutdown(stop_signal())
         .await
     {
@@ -211,47 +219,19 @@ async fn stop_signal() {
     }
 }
 
-fn set_password(args: &Args) -> ExitCode {
+fn setup_code(args: &Args) -> ExitCode {
     let data_dir = args.data_dir();
-    let user = args
-        .get("INKUBATOR_ADMIN_USER")
-        .filter(|user| !user.trim().is_empty())
-        .unwrap_or_else(|| "admin".into());
-    println!(
-        "Setting the password for \"{user}\" (data folder: {}).",
-        data_dir.display()
-    );
-    let password = match rpassword::prompt_password("New password: ") {
-        Ok(password) => password,
-        Err(error) => {
-            eprintln!("Could not read the password: {error}");
-            return ExitCode::FAILURE;
-        }
-    };
-    if password.chars().count() < 8 {
-        eprintln!("Please choose a password of at least 8 characters.");
+    if !data_dir.is_dir() {
+        eprintln!(
+            "There is no data folder at {}. Start Inkubator once first, or name its folder with --data-dir.",
+            data_dir.display()
+        );
         return ExitCode::FAILURE;
     }
-    match rpassword::prompt_password("Type it again: ") {
-        Ok(again) if again == password => {}
-        Ok(_) => {
-            eprintln!("The two passwords are different. Nothing was changed.");
-            return ExitCode::FAILURE;
-        }
-        Err(error) => {
-            eprintln!("Could not read the password: {error}");
-            return ExitCode::FAILURE;
-        }
-    }
-    let result =
-        Stored::new(&user, &password).and_then(|stored| password::save(&data_dir, &stored));
-    match result {
-        Ok(()) => {
-            println!("Password saved. Sign in as \"{user}\".");
-            if std::env::var("INKUBATOR_ADMIN_PASSWORD").is_ok_and(|p| !p.trim().is_empty()) {
-                println!("Note: INKUBATOR_ADMIN_PASSWORD is set, and it takes the place of this password.");
-            }
-            println!("If Inkubator is running, restart it to use the new password.");
+    match codes::create(&data_dir, Some(now() + codes::LIFETIME_MS)) {
+        Ok(code) => {
+            println!("Setup code: {code}");
+            println!("Enter it on the sign-in page within 15 minutes to add a passkey.");
             ExitCode::SUCCESS
         }
         Err(message) => {
@@ -345,10 +325,10 @@ mod tests {
 
     #[test]
     fn commands_and_options_go_in_any_order() {
-        let a = parse(&["set-password", "--data-dir", "/x"]).unwrap();
-        let b = parse(&["--data-dir", "/x", "set-password"]).unwrap();
+        let a = parse(&["setup-code", "--data-dir", "/x"]).unwrap();
+        let b = parse(&["--data-dir", "/x", "setup-code"]).unwrap();
         for args in [a, b] {
-            assert_eq!(args.command, "set-password");
+            assert_eq!(args.command, "setup-code");
             assert_eq!(
                 args.options.get("INKUBATOR_DATA_DIR").map(String::as_str),
                 Some("/x")
@@ -374,6 +354,6 @@ mod tests {
     fn mistakes_are_reported() {
         assert!(parse(&["--port"]).is_err(), "an option without its value");
         assert!(parse(&["--colour", "blue"]).is_err());
-        assert!(parse(&["serve", "set-password"]).is_err(), "two commands");
+        assert!(parse(&["serve", "setup-code"]).is_err(), "two commands");
     }
 }

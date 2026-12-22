@@ -64,42 +64,24 @@ services:
     ports:
       - "${INKUBATOR_BIND_ADDRESS:-127.0.0.1}:${INKUBATOR_HOST_PORT:-8080}:8080"
     environment:
-      INKUBATOR_ADMIN_USER: ${INKUBATOR_ADMIN_USER:-admin}
-      INKUBATOR_ADMIN_PASSWORD: "${INKUBATOR_ADMIN_PASSWORD:?Set INKUBATOR_ADMIN_PASSWORD before starting Inkubator}"
       PUID: ${PUID:-1000}
       PGID: ${PGID:-1000}
     volumes:
       - ./inkubator-data:/data
 ```
 
-Then create a second file called `.env` (the name starts with a dot) next to
-it. This is where your password lives:
-
-```dotenv
-INKUBATOR_ADMIN_USER=admin
-INKUBATOR_ADMIN_PASSWORD=choose-a-long-password-of-your-own
-```
-
-Use a password you do not use anywhere else. On Linux and macOS, make the file
-readable only by you:
-
-```bash
-chmod 600 .env
-```
-
 **What these lines mean**
 
 - `image` is the Inkubator program Docker downloads.
 - `ports` decides who can open Inkubator. `127.0.0.1` means only this computer.
-  See [Using Inkubator from your phone](#using-inkubator-from-your-phone) to
-  change it.
+  Your other devices use an [https address](https-address.md) instead.
 - `PUID` and `PGID` are the user that owns your data folder. On most Linux
   systems your own user is `1000`; run `id` to check. Inkubator never runs as
   the administrator (root).
 - `./inkubator-data:/data` is your collection. Docker creates the folder the
   first time.
 
-## Step 4: Start Inkubator
+## Step 4: Start Inkubator and sign in
 
 In the same folder, run:
 
@@ -107,13 +89,30 @@ In the same folder, run:
 docker compose up -d
 ```
 
-The first time, Docker downloads Inkubator, which takes a moment. When it finishes,
-open **http://localhost:8080** in your browser and sign in with the user name
-and password from your `.env` file.
+The first time, Docker downloads Inkubator, which takes a moment. When it
+finishes, ask for its messages:
 
-To see what Inkubator is doing, run `docker compose logs inkubator`. Docker
-also checks on it every 30 seconds: `docker compose ps` shows it as
-`(healthy)` when all is well.
+```bash
+docker compose logs inkubator
+```
+
+The last line holds a setup code:
+
+```text
+There is no passkey yet. Add yours with this setup code: 7K2M-QX9D-4HTB
+```
+
+**If you will only use Inkubator on this computer,** open
+**http://localhost:8080**, enter the code to add a **passkey**, and sign in with
+it: your fingerprint, face or screen lock. More about this in
+[Signing in](using-inkubator.md#signing-in).
+
+**If this is a server, or you want to use Inkubator from your phone too,** first
+[give it an https address](https-address.md), then do the same at that address.
+Browsers do not allow passkeys anywhere else.
+
+Docker also checks on Inkubator every 30 seconds: `docker compose ps` shows it
+as `(healthy)` when all is well.
 
 ## Everyday commands
 
@@ -124,33 +123,13 @@ Run these in the folder with `compose.yml`:
 | Stop Inkubator | `docker compose stop` |
 | Start it again | `docker compose start` |
 | See its messages | `docker compose logs inkubator` |
-| Change the password | Edit `.env`, then `docker compose up -d` |
+| Get a setup code for adding a passkey | `docker compose exec inkubator inkubator setup-code` |
 | Update to a new version | See [Updating](updating.md) |
-
-## Using Inkubator from your phone
-
-At first only the computer running Inkubator can open it. To use it from your
-phone, tablet or other computers at home:
-
-1. Add this line to `.env`:
-
-   ```dotenv
-   INKUBATOR_BIND_ADDRESS=0.0.0.0
-   ```
-
-2. Run `docker compose up -d` again.
-3. Find your computer's address on your home network. It looks like
-   `192.168.1.20`. On Windows run `ipconfig`, on macOS open System Settings →
-   Wi-Fi → Details, on Linux run `hostname -I`.
-4. On your phone, open `http://192.168.1.20:8080` (with your address).
-
-Your phone must be on the same Wi-Fi. Only do this on a network you trust; to
-use Inkubator away from home, see [Remote access](remote-access.md).
 
 ## If port 8080 is taken
 
 If another program already uses port 8080, Docker says "port is already
-allocated". Choose another port in `.env`:
+allocated". Choose another port in a file called `.env` next to `compose.yml`:
 
 ```dotenv
 INKUBATOR_HOST_PORT=8090
@@ -166,11 +145,12 @@ If you prefer a single command, this starts the same setup:
 ```bash
 docker run -d --name inkubator --restart unless-stopped \
   -p 127.0.0.1:8080:8080 \
-  -e INKUBATOR_ADMIN_PASSWORD='choose-a-long-password-of-your-own' \
   -e PUID=1000 -e PGID=1000 \
   -v "$PWD/inkubator-data:/data" \
   ghcr.io/aloglu/inkubator:latest
 ```
+
+Get the setup code with `docker logs inkubator`.
 
 On Windows PowerShell, put the whole command on one line and use
 `${PWD}/inkubator-data` for the folder.
@@ -179,8 +159,6 @@ On Windows PowerShell, put the whole command on one line and use
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| `INKUBATOR_ADMIN_PASSWORD` | none (required) | The password you sign in with |
-| `INKUBATOR_ADMIN_USER` | `admin` | The user name you sign in with |
 | `PUID`, `PGID` | `1000`, `1000` | The user that owns the data folder (Unraid: `99`, `100`). `0` (root) is refused |
 | `PORT` | `8080` | The port inside the container. Leave it; change the host port instead |
 | `INKUBATOR_DATA_DIR` | `/data` | The folder inside the container. Leave it |
@@ -192,10 +170,10 @@ release; to stay on one version, use its number instead, such as
 
 ## Safety
 
-- Inkubator speaks plain HTTP. That is fine at home, but never open it to the
-  internet by forwarding a port on your router. To reach it from outside, use
-  one of the safe ways in [Remote access](remote-access.md).
-- Keep `.env` private, and back up the `inkubator-data` folder (see
-  [Backups](backups.md)).
+- Inkubator speaks plain HTTP, so only this computer can reach it directly. Never
+  forward its port on your router; use an [https address](https-address.md).
+- Back up the `inkubator-data` folder (see [Backups](backups.md)).
+- Anyone who can run commands on this computer or read the container's messages
+  can get a setup code, and with it add a passkey of their own.
 - The container needs nothing special: no privileged mode and no access to
   Docker itself.

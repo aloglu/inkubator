@@ -5,28 +5,31 @@
 #   docker/smoke-test.sh <image>
 #
 # With PREVIOUS_IMAGE=<older image>, the data is first created by that image,
-# then <image> must take it over: the upgrade path. Needs docker, curl and
-# python3. Leaves nothing behind.
+# then <image> must take it over: the upgrade path. Needs docker, curl,
+# python3 and node (which plays the device with the passkey). Leaves nothing behind.
 set -euo pipefail
 
 IMAGE="${1:?Usage: docker/smoke-test.sh <image>}"
 PREVIOUS="${PREVIOUS_IMAGE:-}"
 PORT="${SMOKE_PORT:-18199}"
-PASSWORD="smoke-test-password"
+# 3.0.2 and older signed in with a password; newer images ignore it. Remove once
+# the latest published image has passkeys.
+OLD_PASSWORD="smoke-test-password"
 NAME="inkubator-smoke-$$"
 # The container gives the data folder to its own user, so it lives inside a
 # folder of ours: that one we can always delete afterwards, even in /tmp.
 WORK="$(mktemp -d)"
 DATA="$WORK/data"
 mkdir "$DATA"
-JAR="$(mktemp)"
-BASE="http://127.0.0.1:$PORT"
+JAR="$WORK/cookies"
+KEY="$WORK/passkey.json"
+BASE="http://localhost:$PORT"
 
 cleanup() {
     docker rm -f "$NAME" >/dev/null 2>&1 || true
     # The data belongs to the container's user; remove it from inside a container.
     docker run --rm -v "$DATA:/data" --entrypoint sh "$IMAGE" -c 'rm -rf /data/* /data/.[!.]*' >/dev/null 2>&1 || true
-    rm -rf "$WORK" "$JAR" || true
+    rm -rf "$WORK" || true
 }
 trap cleanup EXIT
 
@@ -35,7 +38,7 @@ fail() { printf 'FAILED: %s\n' "$*" >&2; docker logs "$NAME" >&2 2>&1 || true; e
 
 start() {
     docker run -d --name "$NAME" -p "127.0.0.1:$PORT:8080" \
-        -e INKUBATOR_ADMIN_PASSWORD="$PASSWORD" -v "$DATA:/data" "$1" >/dev/null
+        -e INKUBATOR_ADMIN_PASSWORD="$OLD_PASSWORD" -v "$DATA:/data" "$1" >/dev/null
 }
 
 wait_healthy() {
@@ -51,11 +54,16 @@ wait_healthy() {
 
 json() { python3 -c "import json,sys; d=json.load(sys.stdin); print($1)"; }
 
-sign_in() {
-    curl -sf -c "$JAR" -H 'Content-Type: application/json' \
-        -d "{\"username\":\"admin\",\"password\":\"$PASSWORD\"}" "$BASE/auth/login" >/dev/null \
-        || fail "could not sign in"
+passkey() { node "$(dirname "$0")/passkey.mjs" "$@"; }
+
+add_passkey() {
+    # Run by hand, `docker exec` is root: the server must still be able to read the code.
+    CODE="$(docker exec "$NAME" inkubator setup-code | sed -n 's/^Setup code: //p')"
+    [ -n "$CODE" ] || fail "no setup code"
+    passkey add "$BASE" "$CODE" "$KEY" || fail "could not add a passkey"
 }
+
+sign_in() { passkey sign-in "$BASE" "$KEY" >"$JAR" || fail "could not sign in"; }
 
 run_command() {
     local revision
@@ -71,7 +79,14 @@ if [ -n "$PREVIOUS" ]; then
     step "Creating data with the previous image ($PREVIOUS)"
     start "$PREVIOUS"
     wait_healthy
-    sign_in
+    if docker run --rm "$PREVIOUS" --help | grep -q setup-code; then
+        add_passkey
+        sign_in
+    else
+        curl -sf -c "$JAR" -H 'Content-Type: application/json' \
+            -d "{\"username\":\"admin\",\"password\":\"$OLD_PASSWORD\"}" "$BASE/auth/login" >/dev/null \
+            || fail "could not sign in to the previous image"
+    fi
     run_command "$INK"
     docker rm -f "$NAME" >/dev/null
 fi
@@ -92,9 +107,10 @@ curl -sf "$BASE/manifest.webmanifest" >/dev/null || fail "no web app manifest"
 echo "ok"
 
 step "Signing in and saving a change"
-code="$(curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' \
-    -d '{"username":"admin","password":"wrong"}' "$BASE/auth/login")"
-[ "$code" = "401" ] || fail "a wrong password got $code"
+if [ ! -f "$KEY" ]; then
+    docker logs "$NAME" | grep -q 'Add yours with this setup code: ' || fail "no code in the log"
+    add_passkey
+fi
 sign_in
 [ -n "$PREVIOUS" ] || run_command "$INK"
 curl -sf -b "$JAR" "$BASE/api/collection" | json 'd["collection"]["inks"][0]["name"]' | grep -q "Test Blue" \

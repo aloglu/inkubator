@@ -19,6 +19,7 @@
   import { collection } from '../../../lib/stores/collection.svelte';
   import { ui } from '../../../lib/stores/ui.svelte';
   import { updateGuide, updates } from '../../../lib/stores/updates.svelte';
+  import SignIn from './SignIn.svelte';
   import type { BackupFile } from '../../../lib/types/BackupFile';
   import type { Collection } from '../../../lib/types/Collection';
   import type { Retention } from '../../../lib/types/Retention';
@@ -182,6 +183,7 @@
 
   const sections = [
     { id: 'general', label: 'General' },
+    { id: 'sign-in', label: 'Signing in' },
     { id: 'backups', label: 'Backups' },
     { id: 'visitors', label: 'Visitors' },
     { id: 'activity', label: 'Activity log' },
@@ -287,6 +289,11 @@
           />
         {/snippet}
         {@render row('Ask before deleting', 'Asks for confirmation before a pen, ink or swatch is deleted.', confirmDelete)}
+      </section>
+
+      <section id="sign-in">
+        <h3>Signing in</h3>
+        <SignIn {row} dateFormat={s.defaults.date_format} />
       </section>
 
       <section id="backups">

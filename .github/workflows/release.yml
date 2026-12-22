@@ -245,7 +245,7 @@ jobs:
           [ -f "$exe.exe" ] && exe="$exe.exe"
           "$exe" --version
           data="$(mktemp -d)"
-          INKUBATOR_ALLOW_INSECURE=1 "$exe" --data-dir "$data" --port 18200 &
+          "$exe" --data-dir "$data" --port 18200 &
           pid=$!
           for _ in $(seq 1 30); do "$exe" healthcheck --port 18200 && break; sleep 1; done
           "$exe" healthcheck --port 18200
@@ -263,9 +263,9 @@ jobs:
           {
             echo "Inkubator $version"
             echo
-            echo "1. Set a password once:   inkubator set-password"
-            echo "2. Start Inkubator:       inkubator"
-            echo "3. Open http://localhost:8080 in your browser."
+            echo "1. Start Inkubator:   inkubator"
+            echo "2. Open http://localhost:8080 in your browser."
+            echo "3. Add a passkey with the setup code Inkubator shows, then sign in with it."
             echo
             echo "On Windows, use inkubator.exe. The full guide:"
             echo "https://github.com/aloglu/inkubator/blob/main/docs/README.md"

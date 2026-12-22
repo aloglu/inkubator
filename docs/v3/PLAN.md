@@ -90,7 +90,7 @@ This folder holds the agreed direction for the 3.0 rework. Read this file first 
 **Requirements for the server release (owner, 2026-10-07):**
 - The Docker setup must be rock solid and run on different servers: regular PCs and NAS boxes (amd64) and ARM devices such as a Raspberry Pi or Apple Silicon machines (arm64). Images built for both, tested on both in CI (start, sign in, write, back up, restart, upgrade with existing data), with a health check, clean shutdown, correct file ownership (PUID/PGID), and data that survives container upgrades.
 - The plain server program is released for Linux, macOS and Windows.
-- Documentation must be excellent and written for people who have never used Docker: what Inkubator and Docker are, installing Docker, starting Inkubator step by step (Docker Compose, plain `docker run`, Unraid, Synology and similar NAS, Raspberry Pi), the plain program without Docker, opening it and installing it as an app, using it from a phone, passwords and safety (keeping it at home vs. exposing it with HTTPS), backups and restoring, updating, moving from 2.x, and troubleshooting.
+- Documentation must be excellent and written for people who have never used Docker: what Inkubator and Docker are, installing Docker, starting Inkubator step by step (Docker Compose, plain `docker run`, Unraid, Synology and similar NAS, Raspberry Pi), the plain program without Docker, opening it and installing it as an app, using it from a phone, signing in and safety (keeping it at home vs. exposing it with HTTPS), backups and restoring, updating, moving from 2.x, and troubleshooting.
 
 ## Phases
 
@@ -233,6 +233,22 @@ Also found: the owner's container had been started with `docker run` from the te
 
 Released 2026-10-09: `v3.0.2` made with `git tag -s` (GitHub: verified); tag run 37933212005 passed; `3.0.2`, `3` and `latest` published; release published with the changelog's 3.0.2 section. 3.0.1 retracted: its release, tag and three GHCR versions (index and both architectures) deleted. Still on GHCR: the `3.0.0-rc.*` images (each an index plus two untagged architecture images), the owner's to keep or remove.
 
+## Passkeys only (2026-12-22)
+
+The owner asked for an audit and for the user name and password to go in favor of passkeys: **passkeys are the only way to sign in**, designed from the ground up, with security ahead of convenience. On `main`'s working tree, not released; the version is still `3.0.2`.
+
+- **Passkeys** (`passkeys.rs`, with `webauthn-rs` 0.6, which is pure Rust; 0.5 needs OpenSSL, which the static Linux and Windows programs avoid). Always with fingerprint, face or PIN. The address comes from the request's `Origin`, already checked against the host, so there is nothing to configure; each passkey remembers the host name it was added at and only works there. Kept in `passkeys.json` (owner-only, not in backups). A session is created in one place only, after a passkey sign-in, and ends when its passkey is removed (except the one removing it).
+- **https or `localhost` only,** as browsers require it for passkeys. At any other address the sign-in page says so and offers nothing. An https address is a step in every server guide (`docs/https-address.md`, before: `remote-access.md`), not an extra.
+- **Setup codes** (`codes.rs`): the proof that a browser may add the first passkey, or a new one after losing it. A code never signs anyone in. It comes only from the server: `inkubator setup-code`, or the log when Inkubator starts without a passkey. 12 characters (60 random bits, so no lockout), one valid at a time, single use, 15 minutes (the one in the log: until used or restarted); only the hash is stored (`setup-code.json`). An earlier draft let codes sign in, for plain-http home addresses; the owner turned that down.
+- **Gone:** `/auth/login`, `set-password`, `--user`, `INKUBATOR_ADMIN_USER`, `INKUBATOR_ADMIN_PASSWORD`, `password.json` (ignored if still there), the lockout, argon2, and `INKUBATOR_ALLOW_INSECURE` (it skipped signing in; on `localhost` a passkey works in development too).
+- **Listening:** the plain program listens on 127.0.0.1 unless told otherwise (`--host`), as nobody can sign in over the home network's plain http. The Docker image listens on all its own addresses; the Compose, Pi and Synology setups publish the port to the machine itself only.
+- **Web:** the sign-in page signs in with a passkey, or adds one with a setup code and then asks to sign in with it. Settings → Signing in lists, adds and removes passkeys.
+- **Also fixed:** the session cookie is `Secure` everywhere but on `localhost`, whatever the proxy says; locked dependencies with published advisories updated (`serde_json` must stay at 1.0.157 or newer: older ones can overflow the stack on deeply nested input, which the passkey routes accept before sign-in).
+- **Smoke test:** `docker/passkey.mjs` plays a device with a passkey. The password path in `docker/smoke-test.sh` is only for `PREVIOUS_IMAGE` 3.0.2 or older; remove it once upgrades from those are no longer tested.
+- **Not tried:** real phones, security keys and password managers (a software authenticator in the tests and Chromium's virtual one in a browser were used).
+
+The audit's findings that are not fixed are in the follow-ups below.
+
 ## Follow-ups (do not lose)
 
 - **CI:** `.github/workflows/release.yml` builds, tests and publishes (see phase 7, step 4). The macOS Intel program is cross-built on an Apple Silicon runner and is not started in CI.
@@ -243,7 +259,15 @@ Released 2026-10-09: `v3.0.2` made with `git tag -s` (GitHub: verified); tag run
 - **Orphaned uploads:** a photo uploaded in an editor that is then cancelled stays in `images/` unreferenced. Add a cleanup (e.g. on startup and daily) that retires unreferenced photos older than a day.
 - **Zip timestamps:** backup zip entries carry no modification time (shown as 1980-01-01). Set real times (zip crate `time` feature) — cosmetic.
 - **Versions:** the crates and `web/package.json` are `3.0.2` (set together; the 2.x version-sync scripts are gone).
-- **Sign-in lockout behind a proxy:** failed sign-ins are counted per connecting address (`auth.rs`, `ConnectInfo`). Behind Cloudflare Tunnel or any reverse proxy every visitor has the proxy's address, so five wrong passwords from anyone (e.g. a bot) lock everyone out for 15 minutes, the owner included. The failures map is also never pruned. Consider a trusted forwarded-address setting or a global limit.
+- **Sign-in lockout behind a proxy — resolved** by the passkeys (2026-12-22): there is no password to guess and no lockout any more.
+- **One missing photo stops every backup (audit, 2026-12-22):** if the collection names a photo whose file is gone, both the scheduled backup and Export fail (`MissingPhoto`, reproduced), and so does restoring, which makes a safety backup with the same code. The scheduled failure is only logged; Settings just keeps showing an old date. The server also accepts items naming photos that do not exist. Back up what is there, say what is missing, and show failures in Settings.
+- **Phone photos can be stored sideways (audit):** the EXIF orientation is ignored when photos are converted (`photos.rs`; reproduced with an orientation-6 JPEG). Rotating by hand works around it.
+- **Saving while a photo uploads loses the photo (audit, from reading):** the editors' Save waits for `collection.saving` only, not for PhotoList's uploads.
+- **"Check backups before restoring" does nothing (audit):** `validate_on_import` is never read; restoring always checks. Remove the switch.
+- **Work per request (audit, from reading):** every public photo or thumbnail request clones and projects the whole collection (`visible_photo`); Export reads the whole zip into memory, risky on a Raspberry Pi with many photos.
+- **Leftovers of a crash during a restore (audit, from reading):** `.images-old-*`, `.restore-*` and `.upload-*.zip` can stay behind, and with bad timing `images/` is left without its photos while they sit in `.images-old-*`. Recover or clean up at startup.
+- **`zip` 8 advisories (audit):** fixed only in 9.x; they concern functions Inkubator does not use. Take the major update when convenient.
+- **Hardening (audit):** the Content-Security-Policy sets only `frame-ancestors`; CI actions are pinned by tag, not commit; `import-v2` copies photos unchanged, so location data inside them, if any, stays.
 - **Unraid guide:** consider suggesting `/mnt/cache/appdata/inkubator` (or an exclusive appdata share) as the host path, which bypasses `shfs` entirely.
 - **Photo encoding:** photos and thumbnails are lossy WebP (quality 82) via the `webp` crate (builds libwebp from source; needs a C compiler in build environments). The `image` crate alone only writes lossless WebP, which made thumbnails larger than photos.
 - **Test setups next to the real install (owner's request, 2026-10-07):** once 3.0 is in daily use, the owner tests changes without touching the main installation. With the server-only decision this is a second container (or plain program) with its own data folder and port, optionally started from a copy of the real data. The documentation should show how.

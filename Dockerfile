@@ -25,7 +25,10 @@ RUN apt-get update \
 COPY --from=build /src/target/release/inkubator /usr/local/bin/inkubator
 COPY docker/entrypoint.sh /usr/local/bin/inkubator-entrypoint
 
+# Inside a container, "this computer only" would shut out everyone; which
+# addresses reach it is decided by `docker run -p`.
 ENV PORT=8080 \
+    INKUBATOR_HOST=0.0.0.0 \
     INKUBATOR_DATA_DIR=/data
 
 LABEL org.opencontainers.image.title="Inkubator" \
@@ -39,5 +42,5 @@ VOLUME ["/data"]
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 CMD ["inkubator", "healthcheck"]
 # Runs as PUID:PGID (default 1000:1000), never as root. Arguments go to the
-# program, e.g. `set-password` or `import-v2 /import`.
+# program, e.g. `import-v2 /import`.
 ENTRYPOINT ["inkubator-entrypoint"]

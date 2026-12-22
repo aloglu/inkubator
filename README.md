@@ -30,11 +30,14 @@ The quickest start with Docker:
 mkdir inkubator && cd inkubator
 curl -fsSLO https://raw.githubusercontent.com/aloglu/inkubator/main/docker-compose.example.yml
 mv docker-compose.example.yml compose.yml
-echo "INKUBATOR_ADMIN_PASSWORD=choose-a-long-password" > .env
 docker compose up -d
+docker compose logs inkubator
 ```
 
-Then open http://localhost:8080 and sign in as `admin`.
+Then open http://localhost:8080 and add a passkey with the setup code from the
+last command. You sign in with that passkey (your fingerprint, face or screen
+lock) and nothing else. On a server, or to use Inkubator from your phone,
+[give it an https address](docs/https-address.md) first.
 
 Prefer not to use Docker? Download the program for Windows, macOS or Linux from
 the [releases](https://github.com/aloglu/inkubator/releases/latest) and follow
@@ -50,4 +53,4 @@ data is only read, never changed.
 
 Released under the [MIT License](LICENSE).
 
-To read HEIC photos (as iPhones save them), the web interface includes [libheif](https://github.com/strukturag/libheif) through [libheif-js](https://github.com/catdad-experiments/libheif-js), under the LGPL-3.0, unchanged and as a separate file loaded only when needed.
+To read HEIC photos (as iPhones save them), the web interface includes [libheif](https://github.com/strukturag/libheif) through [libheif-js](https://github.com/catdad-experiments/libheif-js), under the LGPL-3.0, unchanged and as a separate file loaded only when needed. Passkeys are checked with [webauthn-rs](https://github.com/kanidm/webauthn-rs), under the MPL-2.0, unchanged.

@@ -51,8 +51,7 @@ then run, with your 2.x folder:
 
 (On Windows: `.\inkubator.exe import-v2 "C:\Users\you\AppData\Roaming\com.aloglu.inkubator"`.)
 
-Then continue with [setting a password](without-docker.md#step-3-set-your-password-once)
-and starting Inkubator.
+Then continue with [starting Inkubator](without-docker.md#step-3-start-inkubator).
 
 ### Docker (Compose)
 

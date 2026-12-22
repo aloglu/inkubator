@@ -3,6 +3,7 @@
  * `runCommand`, which sends the revision it was based on; the server refuses it
  * with a conflict if the collection changed in the meantime.
  */
+import { createPasskey, deviceName, usePasskey, type CreationOptions, type RequestOptions } from './passkeys';
 import type { BackupFile } from './types/BackupFile';
 import type { BackupSettings } from './types/BackupSettings';
 import type { Collection } from './types/Collection';
@@ -80,17 +81,54 @@ function json(method: string, body: unknown): RequestInit {
 
 // ---------- session ----------
 
-export async function getSession(): Promise<boolean> {
-  const { signed_in } = await request<{ signed_in: boolean }>('/auth/session');
-  return signed_in;
+/** Whether this browser is signed in, and whether a passkey exists for the address it is on. */
+export async function getSession(): Promise<{ signed_in: boolean; has_passkey: boolean }> {
+  return request('/auth/session');
 }
 
-export async function login(username: string, password: string): Promise<void> {
-  await request('/auth/login', json('POST', { username, password }));
+/** Asks this device for a passkey and signs in with it. */
+export async function signInWithPasskey(): Promise<void> {
+  const prompt = await request<Prompt<RequestOptions>>('/auth/passkey/start', { method: 'POST' });
+  const credential = await usePasskey(prompt.options);
+  await request('/auth/passkey/finish', json('POST', { ceremony: prompt.ceremony, credential }));
 }
 
 export async function logout(): Promise<void> {
   await request('/auth/logout', { method: 'POST' });
+}
+
+// ---------- passkeys ----------
+
+/** A passkey prompt from the server; `ceremony` goes back with the answer. */
+type Prompt<T> = { ceremony: string; options: T };
+
+export type PasskeyInfo = {
+  id: string;
+  name: string;
+  /** The host name it works at. */
+  site: string;
+  created_at: number;
+  last_used_at: number | null;
+};
+
+export async function listPasskeys(): Promise<PasskeyInfo[]> {
+  return request('/api/passkeys');
+}
+
+/**
+ * Has this device make a passkey for the address it is on, and stores it.
+ * Signed out, that takes a setup code; the passkey then signs in.
+ */
+export async function addPasskey(setupCode?: string): Promise<PasskeyInfo> {
+  const [path, proof] = setupCode === undefined ? ['/api/passkeys', {}] : ['/auth/setup', { code: setupCode }];
+  const prompt = await request<Prompt<CreationOptions>>(`${path}/start`, json('POST', proof));
+  const credential = await createPasskey(prompt.options);
+  return request(`${path}/finish`, json('POST', { ...proof, ceremony: prompt.ceremony, credential, name: deviceName() }));
+}
+
+/** Removes a passkey, signing out devices that used it; returns those left. */
+export async function removePasskey(id: string): Promise<PasskeyInfo[]> {
+  return request(`/api/passkeys/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }
 
 export async function getAppInfo(): Promise<{ version: string }> {

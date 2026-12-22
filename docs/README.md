@@ -35,8 +35,8 @@ explains it from the start.
 
 - [Using Inkubator](using-inkubator.md): opening it, installing it as an app,
   using it from your phone, and letting visitors see your collection.
-- [Reaching Inkubator from outside your home](remote-access.md): safely, with
-  HTTPS.
+- [Giving Inkubator an https address](https-address.md): needed for your phone,
+  and for a server or NAS.
 - [Backups](backups.md): automatic backups, exporting and restoring.
 - [Updating](updating.md): getting a new version.
 - [Moving from Inkubator 2.x](moving-from-2x.md): bringing your old collection

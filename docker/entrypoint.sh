@@ -5,7 +5,7 @@
 # PGID (default 1000:1000), makes sure everything in the data folder belongs to
 # that user, then drops to it. Started with `docker run --user`, it runs
 # directly as that user. Arguments go to the program, so one-off commands such
-# as `set-password` or `import-v2 /import` also run as that user and the files
+# as `import-v2 /import` also run as that user and the files
 # they write stay readable by the server.
 set -eu
 

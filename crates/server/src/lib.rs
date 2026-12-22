@@ -2,8 +2,10 @@
 //! scheduled backups, all on top of `inkubator-core`.
 
 pub mod auth;
+pub mod codes;
 pub mod config;
-pub mod password;
+pub mod passkeys;
+mod private_file;
 mod web;
 
 use std::path::PathBuf;
@@ -14,7 +16,7 @@ use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, Path, Query, Request, State};
 use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{any, get, post};
+use axum::routing::{any, delete, get, post};
 use axum::{middleware, Json, Router};
 use http_body_util::BodyExt;
 use inkubator_core::backup::BackupError;
@@ -45,13 +47,17 @@ pub struct AppState {
     pub store: Store,
     pub config: Arc<Config>,
     pub sessions: Arc<auth::Sessions>,
+    pub passkeys: Arc<passkeys::Passkeys>,
     updates: Arc<UpdateCheck>,
 }
 
 impl AppState {
-    pub fn new(config: Config) -> Result<Self, StoreError> {
+    pub fn new(config: Config) -> Result<Self, String> {
+        let store = Store::open(&config.data_dir).map_err(|e| e.to_string())?;
+        let passkeys = passkeys::Passkeys::open(&config.data_dir)?;
         Ok(Self {
-            store: Store::open(&config.data_dir)?,
+            store,
+            passkeys: Arc::new(passkeys),
             config: Arc::new(config),
             sessions: Arc::default(),
             updates: Arc::default(),
@@ -257,6 +263,10 @@ pub fn router(state: AppState) -> Router {
         .route("/api/backups", get(list_backups))
         .route("/api/backups/export", get(export_backup))
         .route("/api/update", get(update_status))
+        .route("/api/passkeys", get(auth::list_passkeys))
+        .route("/api/passkeys/start", post(auth::start_adding_passkey))
+        .route("/api/passkeys/finish", post(auth::finish_adding_passkey))
+        .route("/api/passkeys/{id}", delete(auth::remove_passkey))
         .route(
             "/api/backups/restore",
             post(restore_backup).layer(DefaultBodyLimit::disable()),
@@ -276,7 +286,10 @@ pub fn router(state: AppState) -> Router {
         .route("/api/public", get(public_collection))
         .route("/public/photos/{*path}", get(public_photo))
         .route("/public/thumbs/{*path}", get(public_thumb))
-        .route("/auth/login", post(auth::login))
+        .route("/auth/passkey/start", post(auth::start_passkey_sign_in))
+        .route("/auth/passkey/finish", post(auth::finish_passkey_sign_in))
+        .route("/auth/setup/start", post(auth::start_setup))
+        .route("/auth/setup/finish", post(auth::finish_setup))
         .route("/auth/logout", post(auth::logout))
         .route("/auth/session", get(auth::session))
         .merge(admin)

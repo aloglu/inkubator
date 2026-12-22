@@ -9,5 +9,6 @@ authors = ["Abdullah Aloğlu <contact@alog.lu>"]
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# Older versions can overflow the stack on crafted input (RUSTSEC-2026-0650).
+serde_json = "1.0.157"
 uuid = { version = "1", features = ["v4"] }

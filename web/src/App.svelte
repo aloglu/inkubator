@@ -19,7 +19,7 @@
   async function start() {
     checkError = '';
     try {
-      if (await getSession()) await collection.load();
+      if ((await getSession()).signed_in) await collection.load();
       else await collection.loadPublic();
     } catch (error) {
       checkError = error instanceof Error ? error.message : String(error);

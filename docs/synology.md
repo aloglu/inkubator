@@ -29,8 +29,8 @@ way to find your user's numbers:
 
 1. Open **Container Manager → Project → Create**.
 2. **Project name:** `inkubator`. **Path:** the `docker/inkubator` folder.
-3. **Source:** *Create docker-compose.yml*, and paste this, putting in your own
-   password and the numbers from step 3:
+3. **Source:** *Create docker-compose.yml*, and paste this, putting in
+   the numbers from step 3:
 
    ```yaml
    services:
@@ -39,10 +39,8 @@ way to find your user's numbers:
        container_name: inkubator
        restart: unless-stopped
        ports:
-         - "8080:8080"
+         - "127.0.0.1:8080:8080"
        environment:
-         INKUBATOR_ADMIN_USER: admin
-         INKUBATOR_ADMIN_PASSWORD: "choose-a-long-password-of-your-own"
          PUID: 1026
          PGID: 100
        volumes:
@@ -52,17 +50,28 @@ way to find your user's numbers:
 4. Click **Next** until **Done**. Container Manager downloads Inkubator and
    starts it.
 
-If port 8080 is already in use on the NAS, change the first number, for
-example `"8090:8080"`.
+If port 8080 is already in use on the NAS, change the first `8080`, for
+example `"127.0.0.1:8090:8080"`. (`127.0.0.1` means only the NAS itself can reach
+Inkubator directly; your devices use the https address from step 5.)
 
-## Step 5: Open Inkubator
+## Step 5: Give it an https address
 
-Open `http://YOUR-NAS:8080` in your browser (your NAS's address, for example
-`http://192.168.1.10:8080`, or the name you use for it). Sign in with `admin`
-and the password from the project.
+You sign in with a passkey, and browsers allow passkeys only at an `https://`
+address. [Giving Inkubator an https address](https-address.md) shows how;
+Tailscale is the easiest, and is in Package Center.
 
-Synology's firewall, if you turned it on, must allow port 8080 from your home
-network (**Control Panel → Security → Firewall**).
+## Step 6: Add your passkey
+
+Open the https address in your browser. Inkubator asks for a setup code: in
+**Container Manager → Container**, open **inkubator** and its **Log**. The line
+"There is no passkey yet" ends with the code.
+
+Enter it to add a **passkey**, then sign in with it: your fingerprint, face or
+screen lock.
+
+If you lose your passkey, get a new code over SSH (see step 3) with
+`sudo docker exec inkubator inkubator setup-code`. More in
+[Signing in](using-inkubator.md#signing-in).
 
 ## Updating
 
@@ -84,4 +93,3 @@ DSM versions.) See [Updating](updating.md).
   app.
 - [Backups](backups.md): Hyper Backup can include the `docker/inkubator` folder
   too.
-- [Remote access](remote-access.md): reaching it from outside your home safely.

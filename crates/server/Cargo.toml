@@ -20,13 +20,17 @@ serde.workspace = true
 serde_json.workspace = true
 base64 = "0.22"
 getrandom = "0.3"
+sha2 = "0.11"
 tempfile = "3"
 http-body-util = "0.1"
-argon2 = "0.5"
 dirs = "6"
-rpassword = "7"
+# Pure Rust from 0.6 on: 0.5 needs OpenSSL, which the static Linux and Windows
+# release builds do without.
+webauthn-rs = { version = "0.6.3", default-features = false }
+webauthn-rs-proto = "0.6.3"
 rust-embed = { version = "8", features = ["mime-guess"] }
 
 [dev-dependencies]
+p256 = "0.14"
 tower = { version = "0.5", features = ["util"] }
 image = { version = "0.25", default-features = false, features = ["png"] }

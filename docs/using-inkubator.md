@@ -5,12 +5,12 @@
 Open Inkubator's address in any modern browser (Chrome, Edge, Firefox,
 Safari):
 
-- On the computer running it: `http://localhost:8080`
-- From another device at home: the computer's address, such as
-  `http://192.168.1.20:8080` (your setup guide shows how to find it)
+- on the computer running it: `http://localhost:8080`;
+- from anywhere else: its `https://` address. See
+  [Giving Inkubator an https address](https-address.md).
 
-Sign in with your user name (`admin` unless you chose another) and password.
-You stay signed in for a week on each device.
+The first time, you add a passkey: see [Signing in](#signing-in). You stay signed
+in for a week on each device.
 
 ## Installing it as an app
 
@@ -23,14 +23,6 @@ icon, like an app.
 | Safari on a Mac | **File → Add to Dock** |
 | iPhone or iPad | Safari's **Share** button → **Add to Home Screen** |
 | Android | Chrome's menu → **Install app** or **Add to Home screen** |
-
-**One limit:** browsers only offer a real install for addresses that are
-`localhost` or start with `https://`. When you reach Inkubator at home by an
-address like `http://192.168.1.20:8080`, it works fully in the browser, and
-iPhone's **Add to Home Screen** still works, but Chrome and Android may only
-offer a plain shortcut. To install it properly on a phone, give Inkubator an
-HTTPS address; [Remote access](remote-access.md) shows the easiest ways
-(Tailscale takes a few minutes).
 
 ## On your phone
 
@@ -62,16 +54,46 @@ way to change anything, and only what you allowed. They can never see:
 While this is off, anyone who is not signed in only sees the sign-in page.
 
 Letting visitors in is mostly useful when Inkubator has an address others can reach;
-see [Remote access](remote-access.md).
+see [Giving Inkubator an https address](https-address.md).
 
-## Changing your password
+## Signing in
 
-- **Docker:** change `INKUBATOR_ADMIN_PASSWORD` (in `.env`, or in Unraid's
-  container settings) and restart the container.
-- **Without Docker:** stop Inkubator, run `inkubator set-password` again, and
-  start it.
+You sign in with a **passkey**: your fingerprint, face or screen lock, or a
+security key. There is no other way in: no password, and no code that signs you
+in.
+
+**The first passkey.** Open Inkubator's address, enter a
+[setup code](#getting-a-setup-code) and follow your browser's prompt. Then sign
+in with the passkey you just made.
+
+**On another device.** Many passkeys are shared between your devices by
+themselves, through iCloud Keychain, Google Password Manager or another password
+manager. If yours is not, choose your phone in the browser's passkey prompt and
+scan the code it shows. Once signed in, **Settings → Signing in → Add a passkey**
+gives the device its own.
+
+**Lost a device?** Remove its passkey under **Settings → Signing in**. That also
+signs out other devices that used it.
+
+**Where it works.** Browsers allow passkeys at `https://` addresses with a name,
+and at `http://localhost:8080` on the computer running Inkubator. Nowhere else
+can you sign in. A passkey also works only at the address it was added at: if
+your address changes, add a new one with a setup code.
+
+### Getting a setup code
+
+A setup code lets a browser add a passkey. It comes only from the server, so
+nobody else can get one.
+
+| Where | How |
+| --- | --- |
+| The first time | In Inkubator's log or window, when it starts without a passkey |
+| Docker Compose | `docker compose exec inkubator inkubator setup-code` |
+| Docker without Compose | `docker exec inkubator inkubator setup-code` |
+| Unraid | Click the Inkubator icon, **Console**, then `inkubator setup-code` |
+| Without Docker | `./inkubator setup-code` in a second terminal (Windows: `.\inkubator.exe setup-code`) |
+
+A code works once, for 15 minutes, and a new one replaces the one before. The one
+shown at the start works until it is used or Inkubator restarts.
 
 Everyone who was signed in has to sign in again after a restart.
-
-If too many wrong passwords are tried from one place, Inkubator refuses that
-address for 15 minutes.

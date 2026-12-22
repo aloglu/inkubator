@@ -46,45 +46,47 @@ services:
     container_name: inkubator
     restart: unless-stopped
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     environment:
-      INKUBATOR_ADMIN_USER: ${INKUBATOR_ADMIN_USER:-admin}
-      INKUBATOR_ADMIN_PASSWORD: "${INKUBATOR_ADMIN_PASSWORD:?Set INKUBATOR_ADMIN_PASSWORD before starting Inkubator}"
       PUID: ${PUID:-1000}
       PGID: ${PGID:-1000}
     volumes:
       - ./inkubator-data:/data
 ```
 
-(Unlike the general Docker guide, this opens Inkubator to your home network
-straight away, which is usually why you put it on a Pi.)
+(`127.0.0.1` means only the Pi itself can reach Inkubator directly. Your other
+devices use the https address from step 4.)
 
-Then create `.env` for your password the same way (`nano .env`):
-
-```dotenv
-INKUBATOR_ADMIN_PASSWORD=choose-a-long-password-of-your-own
-```
-
-and make it private:
-
-```bash
-chmod 600 .env
-```
-
-Check your user's numbers with `id`. If they are not `1000`, add
-`PUID=` and `PGID=` lines with your numbers to `.env`.
+Check your user's numbers with `id`. If they are not `1000`, create a file
+called `.env` the same way (`nano .env`) with `PUID=` and `PGID=` lines and
+your numbers.
 
 ## Step 3: Start it
 
 ```bash
 docker compose up -d
+docker compose logs inkubator
 ```
 
-After the download, open `http://raspberrypi.local:8080` from any device at
-home (or the Pi's address, which `hostname -I` shows, such as
-`http://192.168.1.30:8080`). Sign in with `admin` and your password.
+The first command downloads and starts Inkubator, the second shows its
+messages. The last line holds a setup code, which you need in step 5.
 
 It starts again by itself whenever the Pi restarts.
+
+## Step 4: Give it an https address
+
+You sign in with a passkey, and browsers allow passkeys only at an `https://`
+address. [Giving Inkubator an https address](https-address.md) shows how;
+Tailscale is the easiest and works well on a Pi.
+
+## Step 5: Add your passkey
+
+Open the https address on your phone or computer, enter the setup code to add a
+**passkey**, and sign in with it: your fingerprint, face or screen lock.
+
+If you lose the code, or your passkey, get a new code with
+`docker compose exec inkubator inkubator setup-code`. More in
+[Signing in](using-inkubator.md#signing-in).
 
 ## Good to know
 
@@ -93,5 +95,3 @@ It starts again by itself whenever the Pi restarts.
   [Backups](backups.md)).
 - **Updating:** `cd ~/inkubator && docker compose pull && docker compose up -d`.
   See [Updating](updating.md).
-- **Away from home:** see [Remote access](remote-access.md). Tailscale works
-  well on a Pi.

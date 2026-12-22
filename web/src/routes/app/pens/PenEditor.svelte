@@ -17,6 +17,7 @@
   import SuggestField from '../../../lib/components/SuggestField.svelte';
   import Switch from '../../../lib/components/Switch.svelte';
   import TextField from '../../../lib/components/TextField.svelte';
+  import { quarterTurn } from '../../../lib/crop';
   import { formatDate } from '../../../lib/format';
   import { newId } from '../../../lib/ids';
   import { fillingSystems, isPurchaseDate, nibMaterials, nibSizes, suggestions } from '../../../lib/pen';
@@ -80,6 +81,17 @@
   const bodies = $derived([...new Set(others.map((p) => p.body_material).filter(Boolean))].sort());
   const adjustIndex = $derived(draft.images.findIndex((image) => image.id === adjusting));
   const cardImage = $derived(draft.images.find((i) => i.primary) ?? draft.images[0]);
+
+  /** The photo in the card preview that is taller than wide, if it is. */
+  let uprightPath = $state('');
+  /** An upright pen fills the wide card once turned; not offered after adjusting. */
+  const offerTurn = $derived(
+    cardImage?.path === uprightPath && cardImage.rotation === 0 && cardImage.zoom === 1 &&
+      cardImage.focus_x === 0.5 && cardImage.focus_y === 0.5,
+  );
+  function turnCard() {
+    draft.images = draft.images.map((image) => (image.id === cardImage?.id ? quarterTurn(image) : image));
+  }
 
   const dirty = $derived(
     JSON.stringify($state.snapshot(draft)) !== JSON.stringify(original) ||
@@ -161,7 +173,12 @@
         </div>
       {:else if cardImage}
         <div class="card-preview">
-          <PhotoFrame src={photoUrl(cardImage.path)} image={cardImage} ratio={16 / 9} radius="var(--radius-sm)" />
+          <PhotoFrame src={photoUrl(cardImage.path)} image={cardImage} ratio={16 / 9} radius="var(--radius-sm)"
+            onsize={(width, height) => (uprightPath = height > width ? cardImage.path : '')} />
+          {#if offerTurn}
+            <p class="hint">This photo is upright, so the card shows only the middle of it.</p>
+            <Button variant="ghost" size="sm" icon="arrow-clockwise" onclick={turnCard}>Rotate photo</Button>
+          {/if}
           <Button variant="ghost" size="sm" icon="pencil-simple" onclick={() => (adjusting = cardImage.id)}>Adjust photo</Button>
         </div>
       {:else}

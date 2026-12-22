@@ -8,11 +8,13 @@
 use std::fs;
 use std::io::{self, Cursor};
 use std::path::{Component, Path, PathBuf};
+use std::time::UNIX_EPOCH;
 
 use image::{DynamicImage, ImageDecoder, ImageReader, Limits};
 
 use crate::commands::referenced_images;
 use crate::images::{is_managed_image_path, ImageSection};
+use crate::model::Timestamp;
 use crate::storage::{atomic_write, Store, StoreError};
 
 pub const PHOTO_MAX_EDGE: u32 = 1200;
@@ -24,6 +26,9 @@ pub const MAX_UPLOAD_BYTES: usize = 25 * 1024 * 1024;
 const MAX_DECODE_PIXELS: u64 = 100_000_000;
 const MAX_DECODE_ALLOC: u64 = 512 * 1024 * 1024;
 const REPLACED_DIR: &str = "replaced-photos";
+/// How old a photo that nothing uses must be before it is retired: an editor
+/// left open may still be about to save it.
+const UNUSED_AFTER_MS: i64 = 24 * 60 * 60 * 1000;
 
 #[derive(Debug, thiserror::Error)]
 pub enum PhotoError {
@@ -63,6 +68,12 @@ pub fn section_of(path: &str) -> Option<ImageSection> {
 /// Decodes a photo, refusing oversized or unreadable files. Phones store photos
 /// as the sensor saw them with a note on how to turn them; they come out upright.
 pub fn decode(bytes: &[u8]) -> Result<DynamicImage> {
+    read(bytes).map(|(image, _)| image)
+}
+
+/// [`decode`], also telling whether the file carries notes beside the picture
+/// (EXIF, XMP or IPTC), which can name the place a photo was taken.
+fn read(bytes: &[u8]) -> Result<(DynamicImage, bool)> {
     if bytes.len() > MAX_UPLOAD_BYTES {
         return Err(PhotoError::TooLarge);
     }
@@ -84,9 +95,13 @@ pub fn decode(bytes: &[u8]) -> Result<DynamicImage> {
     let upright = || {
         let mut decoder = reader.into_decoder()?;
         let orientation = decoder.orientation()?;
+        // Notes that can't be read are still notes.
+        let has_notes = decoder.exif_metadata().map_or(true, |n| n.is_some())
+            || decoder.xmp_metadata().map_or(true, |n| n.is_some())
+            || decoder.iptc_metadata().map_or(true, |n| n.is_some());
         let mut image = DynamicImage::from_decoder(decoder)?;
         image.apply_orientation(orientation);
-        Ok(image)
+        Ok((image, has_notes))
     };
     upright().map_err(|e: image::ImageError| PhotoError::Unreadable(e.to_string()))
 }
@@ -94,11 +109,22 @@ pub fn decode(bytes: &[u8]) -> Result<DynamicImage> {
 /// Re-encodes `bytes` as WebP whose long side is at most `max_edge`.
 pub fn encode_webp(bytes: &[u8], max_edge: u32) -> Result<Vec<u8>> {
     let image = decode(bytes)?;
-    let image = if image.width() > max_edge || image.height() > max_edge {
-        image.thumbnail(max_edge, max_edge)
+    Ok(if image.width() > max_edge || image.height() > max_edge {
+        encode(&image.thumbnail(max_edge, max_edge))
     } else {
-        image
-    };
+        encode(&image)
+    })
+}
+
+/// Checks a photo file that did not come through [`Store::add_photo`] (from 2.x
+/// or a backup). `None` means it can be stored as it is; otherwise it carried
+/// notes, and this is the photo again, upright and without them.
+pub(crate) fn without_notes(bytes: &[u8]) -> Result<Option<Vec<u8>>> {
+    let (image, has_notes) = read(bytes)?;
+    Ok(has_notes.then(|| encode(&image)))
+}
+
+fn encode(image: &DynamicImage) -> Vec<u8> {
     // Lossy WebP: photos stay a fraction of the size of lossless encoding.
     let (width, height) = (image.width(), image.height());
     let encoded = if image.color().has_alpha() {
@@ -108,7 +134,7 @@ pub fn encode_webp(bytes: &[u8], max_edge: u32) -> Result<Vec<u8>> {
         let rgb = image.to_rgb8();
         webp::Encoder::from_rgb(&rgb, width, height).encode(WEBP_QUALITY)
     };
-    Ok(encoded.to_vec())
+    encoded.to_vec()
 }
 
 /// A filename-safe version of `text`: lowercase ASCII letters, digits and dashes.
@@ -260,5 +286,38 @@ impl Store {
             retired.push(relative.clone());
         }
         Ok(retired)
+    }
+
+    /// Retires photos that nothing uses and that are over a day old, such as
+    /// those added in an editor that was then closed without saving.
+    pub fn retire_unused_photos(&self, now: Timestamp) -> Result<Vec<String>> {
+        // Without a collection every photo would look unused.
+        if !self.collection_path().exists() {
+            return Ok(Vec::new());
+        }
+        let (referenced, keep) = self.with_collection(|c| {
+            (
+                referenced_images(c),
+                c.settings.backups.keep_replaced_photos,
+            )
+        })?;
+        let mut unused = Vec::new();
+        for section in ImageSection::ALL {
+            let dir = self.images_dir().join(section.dir());
+            for entry in fs::read_dir(&dir).map_err(io_error("could not list", &dir))? {
+                let entry = entry.map_err(io_error("could not list", &dir))?;
+                let path = format!("{}/{}", section.dir(), entry.file_name().to_string_lossy());
+                let stored_at = entry
+                    .metadata()
+                    .and_then(|meta| meta.modified())
+                    .map_err(io_error("could not inspect", &dir))?
+                    .duration_since(UNIX_EPOCH)
+                    .map_or(0, |age| age.as_millis() as Timestamp);
+                if !referenced.contains(&path) && now - stored_at > UNUSED_AFTER_MS {
+                    unused.push(path);
+                }
+            }
+        }
+        self.retire_photos(&unused, keep)
     }
 }

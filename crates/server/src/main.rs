@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use inkubator_core::{import_v2, now, Store};
 use inkubator_server::config::{default_data_dir, Config};
-use inkubator_server::{codes, router, run_backup_schedule, AppState, VERSION};
+use inkubator_server::{codes, router, run_housekeeping, AppState, VERSION};
 
 const HELP: &str = "\
 Inkubator — your fountain pens, inks and swatches, in your browser.
@@ -164,7 +164,7 @@ async fn run(config: Config) -> ExitCode {
     } else {
         None
     };
-    tokio::spawn(run_backup_schedule(state.clone()));
+    tokio::spawn(run_housekeeping(state.clone()));
 
     let listener = match tokio::net::TcpListener::bind(address).await {
         Ok(listener) => listener,

@@ -169,6 +169,46 @@ fn retired_photos_can_be_kept_aside() {
 }
 
 #[test]
+fn photos_nothing_uses_are_cleared_after_a_day() {
+    let (dir, store) = store();
+    let add = |name| store.add_photo(ImageSection::Pens, &png(10, 10), name);
+    let used = add("Used").unwrap();
+    let cancelled = add("Cancelled").unwrap();
+    let recent = add("Recent").unwrap();
+    // `Recent` was added now; the others two days ago.
+    let now = std::time::SystemTime::now();
+    for path in [&used, &cancelled] {
+        std::fs::File::options()
+            .write(true)
+            .open(store.photo_file(path).unwrap())
+            .unwrap()
+            .set_modified(now - std::time::Duration::from_secs(2 * 86_400))
+            .unwrap();
+    }
+    let now = now.duration_since(std::time::UNIX_EPOCH).unwrap();
+    let now = now.as_millis() as Timestamp;
+
+    // Without a collection nothing says which photos are used.
+    assert!(store.retire_unused_photos(now).unwrap().is_empty());
+
+    let mut c = sample();
+    let mut image = Image::new("img_1", used.clone());
+    image.primary = true;
+    c.pens[0].images.push(image);
+    c.settings.backups.keep_replaced_photos = true;
+    store.save(&c, EMPTY_REVISION).unwrap();
+    assert_eq!(
+        store.retire_unused_photos(now).unwrap(),
+        [cancelled.as_str()]
+    );
+    assert!(store.photo_file(&used).is_ok());
+    assert!(store.photo_file(&recent).is_ok());
+    assert!(store.photo_file(&cancelled).is_err());
+    assert!(dir.path().join("replaced-photos").join(&cancelled).exists());
+    assert_eq!(store.retire_unused_photos(now + DAY).unwrap(), [recent]);
+}
+
+#[test]
 fn slugs_are_filename_safe() {
     assert_eq!(slug("Pilot Custom 74"), "pilot-custom-74");
     assert_eq!(
@@ -177,24 +217,6 @@ fn slugs_are_filename_safe() {
     );
     assert_eq!(slug("../.."), "photo");
     assert_eq!(slug(&"a".repeat(200)).len(), 80);
-}
-
-/// A JPEG as a phone held upright saves it: the picture lies on its side, with
-/// an EXIF note (orientation 6) to turn it a quarter to the right.
-fn phone_jpeg(width: u32, height: u32) -> Vec<u8> {
-    // Left half red, right half blue.
-    let image = image::RgbImage::from_fn(width, height, |x, _| {
-        image::Rgb(if x < width / 2 {
-            [220, 0, 0]
-        } else {
-            [0, 0, 220]
-        })
-    });
-    let mut jpeg = Cursor::new(Vec::new());
-    image.write_to(&mut jpeg, image::ImageFormat::Jpeg).unwrap();
-    let jpeg = jpeg.into_inner();
-    let exif = b"\xff\xe1\x00\x22Exif\0\0MM\0\x2a\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0\x06\0\0\0\0\0\0";
-    [&jpeg[..2], exif, &jpeg[2..]].concat()
 }
 
 #[test]

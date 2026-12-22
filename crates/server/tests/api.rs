@@ -754,6 +754,7 @@ async fn backups_export_and_restore() {
         .await;
     assert_eq!(restore.status, StatusCode::OK, "{:?}", restore.json());
     assert_eq!(restore.json()["collection"]["pens"][0]["id"], "pen_1");
+    assert_eq!(restore.json()["damaged_photos"], json!([]));
 
     let backups = s.send(get("/api/backups", Some(&cookie))).await.json();
     assert_eq!(

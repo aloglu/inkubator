@@ -1,3 +1,6 @@
+mod common;
+
+use common::phone_jpeg;
 use inkubator_core::import_v2::{convert, import, normalize_hex, ImportError};
 use inkubator_core::storage::EMPTY_REVISION;
 use inkubator_core::*;
@@ -288,6 +291,9 @@ fn import_writes_the_collection_and_copies_referenced_photos() {
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(file, path.as_bytes()).unwrap();
     }
+    for path in ["pens/custom-74.webp", "swatches/yama-dori.webp"] {
+        std::fs::write(old.path().join("images").join(path), phone_jpeg(64, 32)).unwrap();
+    }
 
     let new = tempfile::tempdir().unwrap();
     let store = Store::open(new.path()).unwrap();
@@ -299,6 +305,19 @@ fn import_writes_the_collection_and_copies_referenced_photos() {
     assert_eq!(
         std::fs::read(images.join("pens/safari.webp")).unwrap(),
         b"pens/safari.webp"
+    );
+    assert!(report
+        .warnings
+        .contains(&"photo pens/safari.webp can't be read; it was copied as it is".to_string()));
+    let photo = std::fs::read(images.join("pens/custom-74.webp")).unwrap();
+    assert!(
+        !photo.windows(4).any(|w| w == b"Exif"),
+        "the camera's notes, such as the place, are left out"
+    );
+    assert_eq!(
+        image::image_dimensions(images.join("pens/custom-74.webp")).unwrap(),
+        (32, 64),
+        "upright"
     );
     assert!(!images.join("swatches/unreferenced.webp").exists());
     assert_ne!(store.load().unwrap().revision, EMPTY_REVISION);

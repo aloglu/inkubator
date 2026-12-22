@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_ZOOM, clampFocus, cropWindow, resizeFromCorner, turnedRatio } from './crop';
+import { MAX_ZOOM, clampFocus, cropWindow, quarterTurn, resizeFromCorner, turnedRatio } from './crop';
 
 describe('cropWindow', () => {
   it('spans the full height of a wide photo and part of its width', () => {
@@ -52,5 +52,12 @@ describe('resizeFromCorner', () => {
     expect(grown.focus.x + 0.5 / grown.zoom / 2).toBeCloseTo(1);
     const tiny = resizeFromCorner({ x: 0, y: 0 }, { x: 1, y: 1 }, { x: 0, y: 0 }, full);
     expect(tiny.zoom).toBe(MAX_ZOOM);
+  });
+});
+
+describe('quarterTurn', () => {
+  it('turns to the right and starts the crop again', () => {
+    const image = { id: 'i', path: 'pens/a.webp', primary: true, rotation: 270, focus_x: 0.2, focus_y: 0.9, zoom: 2 };
+    expect(quarterTurn(image)).toEqual({ ...image, rotation: 0, focus_x: 0.5, focus_y: 0.5, zoom: 1 });
   });
 });

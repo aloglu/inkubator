@@ -53,6 +53,8 @@
   /** Why the last automatic backup failed, and photos no backup can hold. */
   let backupProblem = $state<string | null>(null);
   let missingPhotos = $state<string[]>([]);
+  /** Photos the last restore brought back although they can't be read. */
+  let damagedPhotos = $state<string[]>([]);
   let version = $state('');
   let restoreInput: HTMLInputElement | undefined = $state();
   let restoring = $state(false);
@@ -106,7 +108,9 @@
     if (!ok) return;
     restoring = true;
     try {
-      collection.apply(await restoreBackup(file, collection.revision));
+      const restored = await restoreBackup(file, collection.revision);
+      collection.apply(restored);
+      damagedPhotos = restored.damaged_photos;
       ui.notify('Backup restored. A safety backup of the previous collection was kept.');
       await loadBackups();
     } catch (error) {
@@ -351,6 +355,14 @@
             {missingPhotos.length === 1 ? 'is' : 'are'} missing from the data folder, so no backup has
             {missingPhotos.length === 1 ? 'it' : 'them'}: {missingPhotos.join(', ')}. Remove or replace
             {missingPhotos.length === 1 ? 'it' : 'them'} where {missingPhotos.length === 1 ? 'it is' : 'they are'} used.
+          </p>
+        {/if}
+        {#if damagedPhotos.length}
+          <p class="problem" role="alert">
+            {plural(damagedPhotos.length, 'photo')} in this backup can’t be read and
+            {damagedPhotos.length === 1 ? 'was' : 'were'} restored as {damagedPhotos.length === 1 ? 'it was' : 'they were'}:
+            {damagedPhotos.join(', ')}. Replace {damagedPhotos.length === 1 ? 'it' : 'them'} if you have the
+            {damagedPhotos.length === 1 ? 'original' : 'originals'}.
           </p>
         {/if}
         {#snippet frequency()}

@@ -1,7 +1,9 @@
 # Updating Inkubator
 
 Updating never touches your collection: it replaces only the program. Still,
-it is a good habit to **Export backup** first (Settings → Backups).
+it is a good habit to **Export backup** first (Settings → Backups). To look at a
+new version before you switch, run it as
+[a second Inkubator](test-setup.md) with a copy of your collection.
 
 ## Knowing when a new version is out
 

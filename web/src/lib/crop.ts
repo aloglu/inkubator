@@ -2,6 +2,7 @@
  * Crop geometry shared by the crop tool and PhotoFrame's cover mode. All
  * values are fractions of the rotated photo: (0, 0) top left, (1, 1) bottom right.
  */
+import type { Image } from './types/Image';
 
 /** Width and height of the visible window for a frame of `ratio` (w/h). */
 export function cropWindow(ratio: number, photoRatio: number, zoom: number): { width: number; height: number } {
@@ -23,6 +24,14 @@ export function clampFocus(
 /** Photo width / height after turning it by `rotation` degrees. */
 export function turnedRatio(width: number, height: number, rotation: number): number {
   return rotation === 90 || rotation === 270 ? height / width : width / height;
+}
+
+/**
+ * Turns a photo a quarter to the right. The crop is measured on the turned
+ * photo, so it starts again from the centre.
+ */
+export function quarterTurn(image: Image): Image {
+  return { ...image, rotation: (image.rotation + 90) % 360, focus_x: 0.5, focus_y: 0.5, zoom: 1 };
 }
 
 export const MIN_ZOOM = 1;

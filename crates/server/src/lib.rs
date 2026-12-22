@@ -38,7 +38,7 @@ pub use config::Config;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// How often to check whether a scheduled backup is due.
-pub const BACKUP_CHECK_INTERVAL: Duration = Duration::from_secs(60 * 60);
+pub const HOUSEKEEPING_INTERVAL: Duration = Duration::from_secs(60 * 60);
 const MAX_JSON_BYTES: usize = 4 * 1024 * 1024;
 /// How long a successful update check is reused.
 const UPDATE_CHECK_INTERVAL: Duration = Duration::from_secs(12 * 60 * 60);
@@ -344,9 +344,10 @@ pub fn router(state: AppState) -> Router {
         .with_state(state)
 }
 
-/// Makes a scheduled backup whenever one is due, checking every hour.
-pub async fn run_backup_schedule(state: AppState) {
-    let mut ticker = tokio::time::interval(BACKUP_CHECK_INTERVAL);
+/// Every hour: makes a scheduled backup if one is due, then retires photos that
+/// nothing uses.
+pub async fn run_housekeeping(state: AppState) {
+    let mut ticker = tokio::time::interval(HOUSEKEEPING_INTERVAL);
     loop {
         ticker.tick().await;
         let store = state.store.clone();
@@ -366,6 +367,16 @@ pub async fn run_backup_schedule(state: AppState) {
             eprintln!("Scheduled backup failed: {problem}");
         }
         *state.backup_problem.lock().unwrap() = problem;
+
+        let store = state.store.clone();
+        match tokio::task::spawn_blocking(move || store.retire_unused_photos(now())).await {
+            Ok(Ok(retired)) if !retired.is_empty() => {
+                println!("Cleared photos that nothing used: {}", retired.join(", "));
+            }
+            Ok(Ok(_)) => {}
+            Ok(Err(error)) => eprintln!("Could not clear unused photos: {error}"),
+            Err(error) => eprintln!("Could not clear unused photos: {error}"),
+        }
     }
 }
 
@@ -589,16 +600,7 @@ async fn list_backups(State(state): State<AppState>) -> ApiResult<Json<Value>> {
 
 /// `YYYY-MM-DD` (UTC) for a millisecond timestamp.
 fn date_of(ms: i64) -> String {
-    // Days since 1970-01-01 to a civil date (Howard Hinnant's algorithm).
-    let z = ms.div_euclid(86_400_000) + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + i64::from(month <= 2);
+    let (year, month, day) = inkubator_core::backup::civil_date(ms);
     format!("{year:04}-{month:02}-{day:02}")
 }
 
@@ -673,10 +675,12 @@ async fn restore_backup(
             file.write_all(chunk).map_err(ApiError::internal)?;
         }
     }
-    let loaded =
+    let restored =
         blocking(move || Ok(store.restore_backup(file.path(), &query.revision, VERSION, now())?))
             .await?;
-    Ok(Json(state_json(&loaded)))
+    let mut body = state_json(&restored.loaded);
+    body["damaged_photos"] = json!(restored.damaged_photos);
+    Ok(Json(body))
 }
 
 #[cfg(test)]

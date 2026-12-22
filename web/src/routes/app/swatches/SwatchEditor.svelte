@@ -16,6 +16,7 @@
   import SwatchMedia from '../../../lib/components/SwatchMedia.svelte';
   import Switch from '../../../lib/components/Switch.svelte';
   import TextField from '../../../lib/components/TextField.svelte';
+  import { croppedPixels, inkColor } from '../../../lib/photo-color';
   import { formatDate, inkMaker, toDateInput } from '../../../lib/format';
   import { newId } from '../../../lib/ids';
   import { summary, swabSheen } from '../../../lib/ink';
@@ -65,6 +66,8 @@
   let picking = $state(untrack(() => !original.ink_id));
   /** The photo shown in the crop tool, if any. */
   let adjusting: string | undefined = $state();
+  /** A color for the ink taken from the photo, saved along with the swatch. */
+  let newColor = $state<{ inkId: string; color: string } | null>(null);
 
   const isNew = $derived(!swatch);
   const ink = $derived(data.inks.find((i) => i.id === draft.ink_id));
@@ -78,7 +81,21 @@
   const nibSuggestions = $derived(suggestions(others.map((s) => s.nib), [], 6));
   const adjustIndex = $derived(draft.images.findIndex((image) => image.id === adjusting));
   const mainImage = $derived(draft.images.find((i) => i.primary) ?? draft.images[0]);
-  const dirty = $derived(JSON.stringify($state.snapshot(draft)) !== JSON.stringify(original));
+  /** Only for the ink it was taken for: choosing another one drops it. */
+  const inkUpdate = $derived(newColor?.inkId === draft.ink_id ? newColor.color : null);
+  const dirty = $derived(JSON.stringify($state.snapshot(draft)) !== JSON.stringify(original) || inkUpdate !== null);
+
+  async function takeColor() {
+    if (!ink || !mainImage) return;
+    error = '';
+    try {
+      const color = inkColor(await croppedPixels(photoUrl(mainImage.path), mainImage, 4 / 3));
+      if (color) newColor = { inkId: ink.id, color };
+      else error = 'No ink found in the photo. Adjust it so the ink fills more of the frame.';
+    } catch {
+      error = 'The photo could not be read.';
+    }
+  }
 
   const unswatched = $derived.by(() => {
     const swatched = new Set(others.map((s) => s.ink_id));
@@ -126,6 +143,10 @@
     };
     error = '';
     try {
+      if (inkUpdate) {
+        await collection.run({ type: 'save_ink', ink: { ...$state.snapshot(ink), base_color: inkUpdate } });
+        newColor = null;
+      }
       await collection.run({ type: 'save_swatch', swatch: result });
       ui.notify(isNew ? `Added a swatch of ${ink.name}.` : `Saved the swatch of ${ink.name}.`);
       onclose(collection.data?.swatches.find((s) => s.id === result.id) ?? result);
@@ -186,6 +207,18 @@
             </div>
             <Button variant="ghost" size="sm" active={picking} onclick={() => (picking = !picking)}>Change</Button>
           </div>
+          {#if mainImage && !picking}
+            <div class="color">
+              {#if inkUpdate}
+                <Swab base={inkUpdate} sheen={swabSheen(ink)} size="sm" />
+                <p class="hint grow">New color for {ink.name}, set when you save.</p>
+                <Button variant="ghost" size="sm" onclick={() => (newColor = null)}>Keep the old one</Button>
+              {:else}
+                <p class="hint grow">Is this not the color in the photo?</p>
+                <Button variant="ghost" size="sm" icon="drop" onclick={takeColor}>Take it from the photo</Button>
+              {/if}
+            </div>
+          {/if}
         {/if}
         {#if picking}
           <SearchPicker
@@ -309,6 +342,12 @@
     border: 1px solid var(--line-strong);
     border-radius: var(--radius-sm);
     background: var(--field);
+  }
+  .color {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 0 10px;
   }
   .grow {
     flex: 1;

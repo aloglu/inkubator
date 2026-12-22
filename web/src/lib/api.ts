@@ -207,7 +207,10 @@ export async function listBackups(): Promise<Backups> {
 export const exportUrl = '/api/backups/export';
 
 /** Replaces the collection with a backup. The server keeps a safety backup first. */
-export async function restoreBackup(file: Blob, revision: string): Promise<Loaded> {
+export async function restoreBackup(
+  file: Blob,
+  revision: string,
+): Promise<Loaded & { /** Photos that can't be read, restored as they were. */ damaged_photos: string[] }> {
   return request(`/api/backups/restore?${new URLSearchParams({ revision })}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/zip' },

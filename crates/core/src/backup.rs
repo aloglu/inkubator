@@ -9,9 +9,11 @@
 //!
 //! Restoring checks everything before touching the current data: archive size
 //! and entry limits, safe paths, the collection's format and validity, and that
-//! every referenced photo is present and decodes (except photos the manifest
-//! says were already gone). The current state is saved as a backup first, so a
-//! restore can always be undone.
+//! every referenced photo is present (except photos the manifest says were
+//! already gone). A photo that can't be read was damaged before the backup was
+//! made: the zip's own checksums catch later damage. It is restored as it is and
+//! reported. The current state is saved as a backup first, so a restore can
+//! always be undone.
 
 use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
@@ -20,7 +22,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use zip::write::SimpleFileOptions;
-use zip::{CompressionMethod, ZipArchive, ZipWriter};
+use zip::{CompressionMethod, DateTime, ZipArchive, ZipWriter};
 
 use crate::commands::referenced_images;
 use crate::model::{BackupFrequency, Timestamp, SCHEMA_VERSION};
@@ -55,8 +57,6 @@ pub enum BackupError {
     UnexpectedEntry(String),
     #[error("the backup is missing photo {0}")]
     MissingPhoto(String),
-    #[error("photo {path} in the backup can't be read: {reason}")]
-    BadPhoto { path: String, reason: String },
     #[error("the backup file is damaged: {0}")]
     Damaged(String),
     #[error(transparent)]
@@ -117,6 +117,44 @@ fn frequency_ms(frequency: BackupFrequency) -> Option<i64> {
         BackupFrequency::Weekly => Some(7 * DAY_MS),
         BackupFrequency::Monthly => Some(30 * DAY_MS),
     }
+}
+
+/// What [`Store::restore_backup`] put in place.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Restored {
+    pub loaded: Loaded,
+    /// Photos in the backup that can't be read, restored as they were.
+    pub damaged_photos: Vec<String>,
+}
+
+/// Year, month and day (UTC) of a timestamp.
+pub fn civil_date(at: Timestamp) -> (i64, u8, u8) {
+    // Days since 1970-01-01 to a civil date (Howard Hinnant's algorithm).
+    let z = at.div_euclid(DAY_MS) + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    (year, month as u8, day as u8)
+}
+
+/// A timestamp as zip files store it (UTC; zip has no time zones).
+fn zip_time(at: Timestamp) -> DateTime {
+    let (year, month, day) = civil_date(at);
+    let seconds = at.rem_euclid(DAY_MS) / 1000;
+    let (hour, minute, second) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    // Zip starts at 1980; a clock set earlier gives its first day.
+    u16::try_from(year)
+        .ok()
+        .and_then(|year| {
+            DateTime::from_date_and_time(year, month, day, hour as u8, minute as u8, second as u8)
+                .ok()
+        })
+        .unwrap_or_default()
 }
 
 /// Scheduled backups are named `auto-<milliseconds>.zip`.
@@ -184,10 +222,10 @@ impl Store {
                 .open(&staged)
                 .map_err(io_error("could not create", &staged))?;
             let mut zip = ZipWriter::new(file);
-            let deflated =
-                SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+            let options = SimpleFileOptions::default().last_modified_time(zip_time(now));
+            let deflated = options.compression_method(CompressionMethod::Deflated);
             // Photos are already compressed.
-            let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+            let stored = options.compression_method(CompressionMethod::Stored);
 
             zip.start_file(COLLECTION_FILE, deflated)
                 .map_err(zip_error)?;
@@ -310,7 +348,7 @@ impl Store {
         expected_revision: &str,
         app_version: &str,
         now: Timestamp,
-    ) -> Result<Loaded> {
+    ) -> Result<Restored> {
         let stage = self
             .root()
             .join(format!("{RESTORE_PREFIX}{}", uuid::Uuid::new_v4().simple()));
@@ -326,7 +364,7 @@ impl Store {
         expected_revision: &str,
         app_version: &str,
         now: Timestamp,
-    ) -> Result<Loaded> {
+    ) -> Result<Restored> {
         extract(zip_path, stage)?;
         let manifest: Manifest = read_json(&stage.join(MANIFEST_FILE))?;
         if manifest.kind != MANIFEST_KIND {
@@ -335,17 +373,22 @@ impl Store {
         let collection_bytes =
             fs::read(stage.join(COLLECTION_FILE)).map_err(|_| BackupError::NotABackup)?;
         let collection = parse_collection(&collection_bytes, &stage.join(COLLECTION_FILE))?;
+        let mut damaged_photos = Vec::new();
         for photo in referenced_images(&collection) {
             if manifest.missing_photos.contains(&photo) {
                 continue;
             }
             let path = stage.join("images").join(&photo);
             let bytes = fs::read(&path).map_err(|_| BackupError::MissingPhoto(photo.clone()))?;
-            photos::decode(&bytes).map_err(|e| BackupError::BadPhoto {
-                path: photo.clone(),
-                reason: e.to_string(),
-            })?;
+            match photos::without_notes(&bytes) {
+                Ok(None) => {}
+                Ok(Some(clean)) => {
+                    fs::write(&path, clean).map_err(io_error("could not write", &path))?
+                }
+                Err(_) => damaged_photos.push(photo),
+            }
         }
+        damaged_photos.sort();
 
         let _lock = self.lock();
         let current = self.load_unlocked()?;
@@ -394,7 +437,10 @@ impl Store {
         // Recreate the thumbnail folders; thumbnails are rebuilt on demand.
         self.ensure_tree()?;
 
-        Ok(loaded)
+        Ok(Restored {
+            loaded,
+            damaged_photos,
+        })
     }
 }
 

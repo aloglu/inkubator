@@ -17,6 +17,7 @@
     alt = '',
     radius = 'var(--radius)',
     fallback,
+    onsize,
   }: {
     src: string;
     image: Pick<Image, 'rotation' | 'focus_x' | 'focus_y' | 'zoom'>;
@@ -27,6 +28,8 @@
     radius?: string;
     /** Shown while loading and if the photo cannot be loaded. */
     fallback?: Snippet;
+    /** Told the photo's own size once it has loaded. */
+    onsize?: (width: number, height: number) => void;
   } = $props();
 
   let frameWidth = $state(0);
@@ -96,6 +99,7 @@
         onload={(event) => {
           const el = event.currentTarget as HTMLImageElement;
           natural = { width: el.naturalWidth, height: el.naturalHeight };
+          onsize?.(el.naturalWidth, el.naturalHeight);
         }}
         onerror={() => (failed = true)}
       />

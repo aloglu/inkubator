@@ -1,6 +1,8 @@
 //! Sample data shared by the integration tests.
 #![allow(dead_code)]
 
+use std::io::Cursor;
+
 use inkubator_core::*;
 
 pub const T0: Timestamp = 1_700_000_000_000;
@@ -82,4 +84,22 @@ pub fn sample() -> Collection {
     c.fills
         .push(fill("fill_2", "pen_1", "ink_1", T0 + 2 * DAY, None));
     c
+}
+
+/// A JPEG as a phone held upright saves it: the picture lies on its side, with
+/// an EXIF note (orientation 6) to turn it a quarter to the right.
+pub fn phone_jpeg(width: u32, height: u32) -> Vec<u8> {
+    // Left half red, right half blue.
+    let image = image::RgbImage::from_fn(width, height, |x, _| {
+        image::Rgb(if x < width / 2 {
+            [220, 0, 0]
+        } else {
+            [0, 0, 220]
+        })
+    });
+    let mut jpeg = Cursor::new(Vec::new());
+    image.write_to(&mut jpeg, image::ImageFormat::Jpeg).unwrap();
+    let jpeg = jpeg.into_inner();
+    let exif = b"\xff\xe1\x00\x22Exif\0\0MM\0\x2a\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0\x06\0\0\0\0\0\0";
+    [&jpeg[..2], exif, &jpeg[2..]].concat()
 }

@@ -41,6 +41,8 @@ explains it from the start.
 - [Updating](updating.md): getting a new version.
 - [Moving from Inkubator 2.x](moving-from-2x.md): bringing your old collection
   over.
+- [A second Inkubator for trying things out](test-setup.md): next to the real
+  one, with a copy of your collection.
 - [Troubleshooting](troubleshooting.md): when something does not work.
 
 For developers: [Building from source](build-from-source.md).

@@ -5,7 +5,7 @@
    * pinch or scroll to zoom, rotate in quarter turns. Arrow keys move and + / −
    * zoom. The stored file is never changed.
    */
-  import { MAX_ZOOM, MIN_ZOOM, clampFocus, cropWindow, resizeFromCorner, turnedRatio } from '../crop';
+  import { MAX_ZOOM, MIN_ZOOM, clampFocus, cropWindow, quarterTurn, resizeFromCorner, turnedRatio } from '../crop';
   import type { Image } from '../types/Image';
   import Button from './Button.svelte';
 
@@ -69,11 +69,6 @@
     const clamped = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom));
     const next = clampFocus({ x: image.focus_x, y: image.focus_y }, cropWindow(ratio, photoRatio, clamped));
     image = { ...image, zoom: round(clamped), focus_x: round(next.x), focus_y: round(next.y) };
-  }
-
-  function rotate() {
-    // Focus is measured on the turned photo, so start again from the centre.
-    image = { ...image, rotation: (image.rotation + 90) % 360, focus_x: 0.5, focus_y: 0.5, zoom: 1 };
   }
 
   function reset() {
@@ -247,7 +242,7 @@
     {/if}
   </div>
   <div class="buttons">
-    <Button variant="ghost" size="sm" icon="arrow-clockwise" onclick={rotate}>Rotate</Button>
+    <Button variant="ghost" size="sm" icon="arrow-clockwise" onclick={() => (image = quarterTurn(image))}>Rotate</Button>
     <Button variant="ghost" size="sm" onclick={reset}>Reset</Button>
     {#if ondone}<span class="done"><Button size="sm" icon="check" onclick={ondone}>Done</Button></span>{/if}
   </div>

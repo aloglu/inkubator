@@ -65,8 +65,9 @@ fn a_backup_restores_the_collection_and_photos() {
     let restored = store
         .restore_backup(&backup, &state.revision, VERSION, NOW + 1)
         .unwrap();
-    assert_eq!(restored.collection, original);
-    assert_eq!(store.load().unwrap(), restored);
+    assert!(restored.damaged_photos.is_empty());
+    assert_eq!(restored.loaded.collection, original);
+    assert_eq!(store.load().unwrap(), restored.loaded);
     assert!(store.photo_file("pens/pilot-custom-74.webp").is_ok());
     assert!(
         store.thumbnail_file("pens/pilot-custom-74.webp").is_ok(),
@@ -97,7 +98,7 @@ fn restoring_first_saves_the_current_state() {
     let undone = other_store
         .restore_backup(&path, EMPTY_REVISION, VERSION, NOW + 6)
         .unwrap();
-    assert!(undone.collection.pens.is_empty());
+    assert!(undone.loaded.collection.pens.is_empty());
 }
 
 #[test]
@@ -112,6 +113,56 @@ fn a_stale_window_cannot_restore() {
         store.restore_backup(&backup, &revision, VERSION, NOW),
         Err(BackupError::Store(StoreError::Conflict { .. }))
     ));
+}
+
+#[test]
+fn a_damaged_photo_is_restored_as_it_was_and_reported() {
+    let (dir, store, revision) = filled_store();
+    let photo = "pens/pilot-custom-74.webp";
+    std::fs::write(store.images_dir().join(photo), b"half a photo").unwrap();
+    let backup = dir.path().join("b.zip");
+    store.write_backup(&backup, "manual", VERSION, NOW).unwrap();
+
+    let restored = store
+        .restore_backup(&backup, &revision, VERSION, NOW)
+        .unwrap();
+    assert_eq!(restored.damaged_photos, [photo]);
+    assert_eq!(
+        std::fs::read(store.photo_file(photo).unwrap()).unwrap(),
+        b"half a photo"
+    );
+}
+
+#[test]
+fn restored_photos_carry_no_camera_notes() {
+    let (dir, store, revision) = filled_store();
+    let photo = "pens/pilot-custom-74.webp";
+    std::fs::write(store.images_dir().join(photo), phone_jpeg(64, 32)).unwrap();
+    let backup = dir.path().join("b.zip");
+    store.write_backup(&backup, "manual", VERSION, NOW).unwrap();
+
+    let restored = store
+        .restore_backup(&backup, &revision, VERSION, NOW)
+        .unwrap();
+    assert!(restored.damaged_photos.is_empty());
+    let bytes = std::fs::read(store.photo_file(photo).unwrap()).unwrap();
+    assert!(!bytes.windows(4).any(|w| w == b"Exif"));
+}
+
+#[test]
+fn files_in_a_backup_carry_its_time() {
+    let (dir, store, _) = filled_store();
+    let backup = dir.path().join("b.zip");
+    // 2025-10-07 13:20:30 UTC
+    let at = 1_759_843_230_000;
+    store.write_backup(&backup, "manual", VERSION, at).unwrap();
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(&backup).unwrap()).unwrap();
+    for index in 0..zip.len() {
+        let time = zip.by_index(index).unwrap().last_modified().unwrap();
+        assert_eq!(time.to_string(), "2025-10-07 13:20:30");
+    }
+    // Earlier than zip can say.
+    assert!(store.write_backup(&backup, "manual", VERSION, 0).is_ok());
 }
 
 #[test]
@@ -135,14 +186,6 @@ fn unsafe_or_foreign_archives_are_refused_without_changing_anything() {
             "missing photo",
             zip_with(&[("manifest.json", manifest), ("inkubator.json", &collection)]),
         ),
-        (
-            "corrupt photo",
-            zip_with(&[
-                ("manifest.json", manifest),
-                ("inkubator.json", &collection),
-                ("images/pens/pilot-custom-74.webp", b"not a photo"),
-            ]),
-        ),
         ("not a zip", {
             let file = tempfile::NamedTempFile::new().unwrap();
             std::fs::write(file.path(), b"hello").unwrap();
@@ -157,7 +200,6 @@ fn unsafe_or_foreign_archives_are_refused_without_changing_anything() {
                 matches!(result, Err(BackupError::UnexpectedEntry(_)))
             }
             "missing photo" => matches!(result, Err(BackupError::MissingPhoto(_))),
-            "corrupt photo" => matches!(result, Err(BackupError::BadPhoto { .. })),
             _ => matches!(result, Err(BackupError::NotABackup)),
         };
         assert!(expected, "{label}: {result:?}");
@@ -246,7 +288,7 @@ fn a_missing_photo_does_not_stop_backups_or_restoring() {
     let restored = store
         .restore_backup(&backup, &before.revision, VERSION, NOW + DAY)
         .unwrap();
-    assert_eq!(restored.collection, before.collection);
+    assert_eq!(restored.loaded.collection, before.collection);
 }
 
 /// The names in a folder.

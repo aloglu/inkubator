@@ -30,6 +30,19 @@ Inkubator adapts to small screens: the tabs along the bottom are the Desk,
 Pens, Inks, Swatches and More (which has Stats, Activity and Settings). **Ink a
 pen** is at the top of the Desk, and on each pen's page.
 
+## Photos
+
+Photos are made smaller, turned upright and stored without the camera's notes,
+such as the place they were taken. **Adjust photo** in an editor crops and turns
+them; the stored photo itself does not change.
+
+- **A pen photographed standing up** shows only its middle on the wide card. The
+  editor then offers **Rotate photo**.
+- **An ink whose color looks wrong** can take it from a photo of its swatch: edit
+  the swatch and choose **Take it from the photo**. You see the new color next
+  to the old one, and it is kept when you save. Only the part inside the crop
+  counts, so crop away anything that is not ink on paper.
+
 ## Letting visitors see your collection
 
 Inkubator can also show your collection to people who are not signed in,

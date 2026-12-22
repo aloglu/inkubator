@@ -15,6 +15,9 @@ the activity history, and your settings. A few things are adjusted:
 - **Visitors start shut out.** 2.x's showcase becomes 3.0's visitor view:
   your collection as visitors see it without signing in. It starts off; turn
   it on in **Settings → Visitors** when you want it.
+- **Photos lose their camera notes,** such as the place a photo was taken. If you
+  imported with 3.0.2 or earlier, export a backup and restore it once: that
+  clears them too.
 - 2.x's "currently inked" list becomes 3.0's ink history (fills).
 
 At the end the import lists anything it had to adjust.

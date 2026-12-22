@@ -41,6 +41,10 @@ Inkubator asks first, checks the backup before using it, and saves a backup of
 your current collection just before replacing it (in `backups/auto`), so a
 restore can be undone by restoring that one.
 
+If a photo was already damaged when the backup was made, everything else is
+restored, the photo is put back as it was, and Inkubator names it so you can
+replace it. A backup file that is itself damaged is refused.
+
 Backups can be up to 1 GB.
 
 ## Moving to another computer or server
@@ -54,9 +58,9 @@ Backups can be up to 1 GB.
 | Item | What it is |
 | --- | --- |
 | `inkubator.json` | Your collection and settings |
-| `images/` | Your photos (`images/.thumbs/` holds smaller copies, made again when needed) |
+| `images/` | Your photos (`images/.thumbs/` holds smaller copies, made again when needed). A photo that nothing uses is cleared away after a day |
 | `backups/auto/` | Automatic backups and safety copies made before a restore |
-| `replaced-photos/` | Photos you replaced or removed, if **Keep replaced photos** is on |
+| `replaced-photos/` | Photos you replaced or removed, if **Keep replaced photos** is on. Without it they are deleted |
 | `passkeys.json` | Which passkeys may sign in. It holds nothing secret, and is not part of a backup `.zip`: on a new server, add your passkeys again |
 | `setup-code.json` | The setup code waiting to be used, if any, as a one-way hash |
 

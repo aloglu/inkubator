@@ -257,26 +257,31 @@ The owner asked for an audit and for the user name and password to go in favor o
 - **Less work per request:** a public photo is checked with `shows_photo` against the collection in memory, without copying or projecting it; Export is streamed from disk.
 - **Hardening:** a full Content-Security-Policy (only this server's own content; inline styles and WebAssembly are allowed, the latter for HEIC), CI actions pinned to commits, `zip` 9.
 
+## Issue #5 and the follow-up list (2026-12-22)
+
+- **Issue #5, the page scrolling behind a panel:** `lib/modal.ts` holds the page still while a side panel or dialog is open (counted, so a dialog above a panel is fine), keeps the scrollbar's room so nothing shifts, and panels no longer pass a swipe on to the browser (pull to refresh).
+- **Esc in an editor, then Cancel, hid the panel:** the browser had already closed it, with the edit still inside. Esc now only asks; `Sheet` and `Dialog` close when their owner says so, also when Esc is pressed repeatedly.
+- **Damaged photos restore as they were** and are named (`Restored.damaged_photos`, Settings → Backups). The zip's checksums still catch a backup file that is itself damaged.
+- **No camera notes in photos from outside** (`photos::without_notes`): `import-v2` and Restore re-encode a photo that carries EXIF, XMP or IPTC, upright and without it; others are kept byte for byte. A collection imported with 3.0.2 or older is cleaned by exporting and restoring it once.
+- **Unused photos are cleared:** at start and every hour, photos nothing uses and older than a day are retired (`retire_unused_photos`, respecting "Keep replaced photos"). Never without an `inkubator.json`, when all would look unused.
+- **Backup zips carry real times** (UTC).
+- **Ink color from a swatch photo:** `lib/photo-color.ts` finds the most common color inside the crop that is not paper. The swatch editor shows it beside the old one and saves it with the swatch. Only the base color: a photo does not tell sheen apart reliably. Tried on drawn swatches, not yet on the owner's photos.
+- **Upright pen photos:** the pen editor offers Rotate photo until the photo is adjusted; nothing turns by itself.
+- **Docs:** `test-setup.md`, a second Inkubator beside the real one (the owner's request of 2026-10-07).
+- **CI:** the macOS Intel program is built and started on GitHub's Intel runner (`macos-15-intel`). Takes effect, and is first tried, with the next run.
+
+Decided against:
+- **Unraid `/mnt/cache` path:** the deadlock it would avoid is fixed since 3.0.1, and on a server without a cache pool that path is not on the disks.
+- **Clear old activity:** the retention period in Settings already removes old entries.
+- **Range filters** for price and date: nothing has called for them.
+
 ## Follow-ups (do not lose)
 
-- **CI:** `.github/workflows/release.yml` builds, tests and publishes (see phase 7, step 4). The macOS Intel program is cross-built on an Apple Silicon runner and is not started in CI.
 - **2.x quirks handled by `import-v2`** (both covered by tests in `crates/core/tests/import_v2.rs`; neither can occur in 3.0):
   - 2.x copied each ink's swatch photo into the ink's own `image` field; the importer skips those duplicates.
   - 2.x kept a pen's first inking date after a re-ink; the importer uses the later of that date and the logged re-ink.
-- **Docker image — resolved.** Built and smoke-tested by the owner. The server never runs as root: `docker/entrypoint.sh` gives `/data` to `PUID:PGID` (default `1000:1000`, Unraid `99:100`) and drops privileges with `setpriv`; `PUID=0` is refused; `docker run --user` is honored. Verified: refusal message, root-owned data folder re-owned, all files written by the server owned by the unprivileged user.
-- **Orphaned uploads:** a photo uploaded in an editor that is then cancelled stays in `images/` unreferenced. Add a cleanup (e.g. on startup and daily) that retires unreferenced photos older than a day.
-- **Zip timestamps:** backup zip entries carry no modification time (shown as 1980-01-01). Set real times (zip crate `time` feature) — cosmetic.
+- **Docker image:** the server never runs as root. `docker/entrypoint.sh` gives `/data` to `PUID:PGID` (default `1000:1000`, Unraid `99:100`) and drops privileges with `setpriv`; `PUID=0` is refused; `docker run --user` is honored.
 - **Versions:** the crates and `web/package.json` are `3.0.2` (set together; the 2.x version-sync scripts are gone).
-- **Sign-in lockout behind a proxy — resolved** by the passkeys (2026-12-22): there is no password to guess and no lockout any more.
-- **Location data in imported photos:** `import-v2` copies 2.x photos unchanged, so any location data inside them stays. Photos added in 3.0 are re-encoded and carry none.
-- **A damaged photo makes a backup unrestorable:** restoring refuses a backup holding a photo that does not decode, also when the file was already damaged when the backup was made (backups copy photo files without decoding them). Consider restoring it as it was, with a warning.
-- **Unraid guide:** consider suggesting `/mnt/cache/appdata/inkubator` (or an exclusive appdata share) as the host path, which bypasses `shfs` entirely.
 - **Photo encoding:** photos and thumbnails are lossy WebP (quality 82) via the `webp` crate (builds libwebp from source; needs a C compiler in build environments). The `image` crate alone only writes lossless WebP, which made thumbnails larger than photos.
-- **Test setups next to the real install (owner's request, 2026-10-07):** once 3.0 is in daily use, the owner tests changes without touching the main installation. With the server-only decision this is a second container (or plain program) with its own data folder and port, optionally started from a copy of the real data. The documentation should show how.
 - **Vite dev proxy:** Vite 8 rewrites `Host` to the target, which tripped the server's same-origin check; `web/vite.config.ts` forwards the original host as `X-Forwarded-Host`. Keep this if the proxy config changes.
-- **Portrait pen photos:** all 32 of the owner's pen photos are portrait (pen standing upright), so a 16:9 card shows only the middle of the pen until each is rotated in the crop tool (done for one in testing: one Rotate click makes a full card). Possible later help: suggest rotating when a portrait photo is added to a pen. `import-v2` should not guess orientation silently.
-- **Clear old activity:** the prototype's Settings has "Clear old activity" (remove entries older than a chosen date) besides the retention period. Not built; needs a core command.
-- **Installing on phones needs HTTPS:** browsers only offer "install as app" on `localhost` or HTTPS. Reached over plain http by a home-network address, Inkubator works fully in the browser but cannot be installed. The documentation should explain this and show the simplest HTTPS setups (phase 7).
-- **Range filters:** the prototype's pen price range and swatch date range filters are not built (facets are value lists only). Add if wanted.
-- **Ink colors from a swatch photo:** the prototype's swatch editor has "Update from this photo" (set the ink's stored colors from the swatch). Not built yet; worth doing given how rough some stored colors are.
-- **Converting the real collection:** run `import-v2` on the owner's data only when the 3.0 app can open it, into a new folder; keep the 2.x folder untouched as a fallback.
+- **Next release:** the guides on `main` describe signing in with passkeys, which 3.0.2 does not have. Merge and release together.

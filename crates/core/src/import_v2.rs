@@ -15,6 +15,7 @@ use serde_json::{Map, Value};
 use crate::images::{is_managed_image_path, ImageSection};
 use crate::model::*;
 use crate::new_id;
+use crate::photos::without_notes;
 use crate::storage::{Store, StoreError, EMPTY_REVISION};
 
 #[derive(Debug, thiserror::Error)]
@@ -81,7 +82,11 @@ pub fn import(from: &Path, store: &Store, now: Timestamp) -> Result<ImportReport
     });
 
     for path in &converted.images {
-        copy_image(&old_images.join(path), &store.images_dir().join(path))?;
+        if !copy_image(&old_images.join(path), &store.images_dir().join(path))? {
+            converted.warnings.push(format!(
+                "photo {path} can't be read; it was copied as it is"
+            ));
+        }
     }
     store.save(&converted.collection, EMPTY_REVISION)?;
 
@@ -115,7 +120,9 @@ fn read_object(path: &Path) -> Result<Map<String, Value>, ImportError> {
     }
 }
 
-fn copy_image(source: &Path, destination: &Path) -> Result<(), ImportError> {
+/// Copies a photo, leaving out notes such as the place it was taken. Returns
+/// whether it could be read; one that can't is copied as it is.
+fn copy_image(source: &Path, destination: &Path) -> Result<bool, ImportError> {
     let err = |source| ImportError::CopyImage {
         path: destination.to_path_buf(),
         source,
@@ -123,11 +130,17 @@ fn copy_image(source: &Path, destination: &Path) -> Result<(), ImportError> {
     if let Some(parent) = destination.parent() {
         fs::create_dir_all(parent).map_err(err)?;
     }
-    let bytes = fs::read(source).map_err(err)?;
+    let mut bytes = fs::read(source).map_err(err)?;
+    let checked = without_notes(&bytes);
+    let readable = checked.is_ok();
+    if let Ok(Some(clean)) = checked {
+        bytes = clean;
+    }
     crate::storage::atomic_write(destination, &bytes).map_err(|error| match error {
         StoreError::Io { source, .. } => err(source),
         other => err(io::Error::other(other.to_string())),
-    })
+    })?;
+    Ok(readable)
 }
 
 /// Pure conversion. `image_exists` reports whether a photo path (relative to the
